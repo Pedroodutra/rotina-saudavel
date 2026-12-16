@@ -135,3 +135,39 @@ export function estimateDay(_input: {
 export function dailyBalance(_intakeKcal: number | undefined, _estimate: DailyEnergyEstimate): DailyBalance {
   throw new Error('não implementado'); // SCAFFOLD: substituir em T-104
 }
+
+/** Série como a estimativa de gasto precisa (D-E1). */
+export interface SetForEnergy {
+  exerciseId: string;
+  reps?: number;
+  loadGrams?: number;
+  durationSeconds?: number;
+  rir?: number;
+  isWarmup: boolean;
+  loggedAtUtc: string;
+}
+
+/** Detalhamento do gasto de uma sessão de treino, por segmentos. */
+export interface TrainingSessionEnergy {
+  workSeconds: number;
+  restSeconds: number;
+  /** Σ carga × repetições das séries de trabalho, em gramas·rep. */
+  volumeGramReps: number;
+  kcal: KcalRange & { point: number };
+  modelVersion: typeof ENERGY_MODEL_VERSION;
+}
+
+/**
+ * Gasto de uma sessão por segmentos de trabalho e descanso (D-E1).
+ * `plannedRestSeconds` por exercício limita o descanso real a 2× o planejado.
+ */
+export function trainingSessionEnergy(_input: {
+  sets: readonly SetForEnergy[];
+  secondsPerRepByExercise: Readonly<Record<string, number | undefined>>;
+  plannedRestSecondsByExercise: Readonly<Record<string, number | undefined>>;
+  bestE1rmGramsByExercise: Readonly<Record<string, number | undefined>>;
+  weightKg: number;
+}): TrainingSessionEnergy {
+  // SCAFFOLD: substituir em T-104
+  throw new Error('não implementado');
+}

@@ -96,6 +96,17 @@ export interface EnergyProfileRecord {
   payloadEnc: EncryptedField;
 }
 
+/**
+ * Marca explícita de "dia de alimentação completo" (D-E3): só dias marcados
+ * entram na calibração do gasto. Silêncio não é fato.
+ */
+export interface NutritionDayRecord {
+  /** Data local AAAA-MM-DD (chave primária: um registro por dia). */
+  localDate: string;
+  complete: boolean;
+  markedAtUtc: string;
+}
+
 export class RotinaDB extends Dexie {
   profile!: EntityTable<ProfileRecord, 'id'>;
   keys!: EntityTable<KeyRecord, 'id'>;
@@ -123,6 +134,7 @@ export class RotinaDB extends Dexie {
   xpLedger!: EntityTable<XpEntry, 'id'>;
   weightLogs!: EntityTable<WeightLogRecord, 'id'>;
   energyProfiles!: EntityTable<EnergyProfileRecord, 'id'>;
+  nutritionDays!: EntityTable<NutritionDayRecord, 'localDate'>;
 
   constructor(name = 'rotina-saudavel') {
     super(name);
@@ -159,6 +171,7 @@ export class RotinaDB extends Dexie {
         xpLedger: 'id, rewardKey, &awardKey, &reversesId, module, localDate, [module+activityRefId+localDate]',
         weightLogs: 'id, localDate, recordedAtUtc',
         energyProfiles: 'id, effectiveFrom',
+        nutritionDays: 'localDate',
       })
       // Roda só em quem já tinha a versão 1 (banco novo nasce direto na 2).
       // XP retroativo dos treinos concluídos; idempotente pela `awardKey`.
@@ -206,6 +219,7 @@ export const CUT2_TABLES = [
   'xpLedger',
   'weightLogs',
   'energyProfiles',
+  'nutritionDays',
 ] as const;
 
 export const USER_DATA_TABLES = [...BACKUP_V1_TABLES, ...CUT2_TABLES] as const;

@@ -388,3 +388,29 @@ entre si mexem em arquivos diferentes e podem rodar em paralelo. Os testes ficam
 8. 5 abas com hubs (Saúde e Perfil). O `app.test.tsx` não depende da lista antiga; o e2e depende e recebe uma mudança mínima.
 9. Gráfico em SVG próprio, sem biblioteca (bundle em 70,5 KB de 300; acessível e testável).
 10. 16 tarefas em 4 ondas: 9 de backend, 6 de frontend e 1 de infra. A casca entra por último, para o e2e nunca ficar vermelho.
+
+---
+
+## 5. Ajuste depois da aprovação: H15 ampliada (pedido do Pedro)
+
+Pedro pediu que (a) o gasto do treino use **todas as variáveis** (séries, repetições, carga, descanso) e (b) o sistema **colete dados de forma dinâmica para calibrar** a estimativa. A especificação foi atualizada. Mudanças no plano:
+
+**D-E1. Gasto do treino por segmentos, não por duração total.** Problema: `MET × duração` trata 40 min de treino igual, tenha você feito 5 séries pesadas ou 20 leves com muito celular no meio. Escolha: dividir a sessão em segmentos de *trabalho* (reps × s/rep, ou duração) e *descanso* (gaps reais entre `loggedAtUtc` das séries, limitados a 2× o descanso planejado) e aplicar MET por segmento (vigoroso se RIR ≤ 2 ou carga ≥ 80% do melhor e1RM; moderado; leve para aquecimento; 1,5 no descanso). Alternativa descartada: equações de trabalho mecânico (força × deslocamento) — exigiriam amplitude de movimento por exercício, que não temos, e a literatura não as valida para gasto total. Função pura `trainingSessionEnergy(sets, exercises, plan, weightKg, e1rmByExercise)` em `src/domain/energy.ts`. `secondsPerRep` vira campo **opcional** do exercício (sem índice novo; padrão 3).
+
+**D-E2. Calibração adaptativa como estimador em duas camadas.** Problema: fórmulas populacionais erram para o indivíduo. Escolha: um *estimador observacional* — `gasto observado = ingestão média − inclinação do peso suavizado (EWMA, regressão linear) × ρ` sobre os dias válidos de 28 dias — combinado com a fórmula por um peso `w` que cresce com a quantidade e a completude dos dados (shrinkage em direção à fórmula, como num estimador bayesiano simples), com `k` limitado a 0,7–1,3. Alternativas: filtro de Kalman (melhor, mas mais difícil de explicar e de testar; fica como evolução); usar só a fórmula (não aprende). ρ = 7.700 kcal/kg entra só retrospectivamente e com faixa 5.500–9.500 propagada para a incerteza — nunca para prever perda de peso. Módulo novo puro: `src/domain/energy-calibration.ts`.
+
+**D-E3. "Dia completo" é dado explícito.** Silêncio não é fato (regra 5 do plano): a ingestão de um dia só entra na calibração quando a pessoa marca "dia completo". Tabela nova `nutritionDays` (`&localDate`, `complete`, `markedAtUtc`) no schema v2 — acrescentar no `version(2)` antes de qualquer tarefa usar.
+
+**D-E4. Coleta dinâmica = função pura de "próximas perguntas".** `dataNeeds(state)` devolve uma lista ordenada de pedidos neutros (pesar, marcar dia completo, completar medidas, quantos dias faltam), exibida em Balanço e resumida em Hoje. Sem notificação nem cobrança.
+
+**Tarefas alteradas/novas**
+
+| id | mudança |
+|---|---|
+| T-101 | + `nutritionDays` no repositório: `markDayComplete(date, complete)`, `completeDays(from, to)`. |
+| T-104 | + `trainingSessionEnergy` por segmentos (D-E1) com testes de trabalho, descanso real limitado, aquecimento, modos por tempo e sem horários. |
+| **T-117** | **Calibração: domínio** (`src/domain/energy-calibration.ts` + testes): EWMA, regressão, dias válidos (≥ 14, ≥ 4 pesagens), `k` limitado, `w`, faixa propagada (ρ 5.500–9.500), `dataNeeds`. dev-backend. Depende de T-104. |
+| T-108 | + usa `trainingSessionEnergy` (calcula e1RM do histórico), junta `nutritionDays`, expõe `calibration(today)` com o estado completo. Depende também de T-117. |
+| T-110 | + botão "dia completo" na Alimentação. |
+| T-113 | + painel de calibração (fórmula, observado, calibrado, confiança `w`, dados usados) e lista de `dataNeeds`; detalhamento do treino (trabalho, descanso, volume, kcal). |
+| T-114 | + Hoje mostra o primeiro item de `dataNeeds`, se houver. |
