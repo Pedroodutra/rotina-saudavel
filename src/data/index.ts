@@ -6,6 +6,12 @@ import { MedicationRepository } from './repositories/medication-repo';
 import { TrainingRepository } from './repositories/training-repo';
 import { BackupService } from './backup-service';
 import { DeleteService } from './delete-service';
+import { NutritionRepository } from './repositories/nutrition-repo';
+import { XpRepository } from './repositories/xp-repo';
+import { FocusRepository } from './repositories/focus-repo';
+import { ConsentRepository } from './repositories/consent-repo';
+import { CycleRepository } from './repositories/cycle-repo';
+import { EnergyRepository } from './repositories/energy-repo';
 
 /**
  * Ponto único de montagem da camada de dados ("composition root").
@@ -20,10 +26,19 @@ export interface DataLayer {
   training: TrainingRepository;
   backup: BackupService;
   deletion: DeleteService;
+  // corte 2
+  nutrition: NutritionRepository;
+  xp: XpRepository;
+  focus: FocusRepository;
+  consent: ConsentRepository;
+  cycle: CycleRepository;
+  energy: EnergyRepository;
 }
 
 export function createDataLayer(db: RotinaDB = new RotinaDB()): DataLayer {
   const cipher = new FieldCipher(db);
+  const xp = new XpRepository(db);
+  const consent = new ConsentRepository(db);
   return {
     db,
     cipher,
@@ -33,5 +48,11 @@ export function createDataLayer(db: RotinaDB = new RotinaDB()): DataLayer {
     training: new TrainingRepository(db),
     backup: new BackupService(db, cipher),
     deletion: new DeleteService(db),
+    nutrition: new NutritionRepository(db),
+    xp,
+    focus: new FocusRepository(db, xp),
+    consent,
+    cycle: new CycleRepository(db, cipher, consent),
+    energy: new EnergyRepository(db, cipher, consent),
   };
 }
