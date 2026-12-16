@@ -32,14 +32,30 @@ export const MET_SOURCE =
   'Herrmann SD et al. 2024 Adult Compendium of Physical Activities. J Sport Health Sci. 2024;13(1):6–12.';
 
 /**
- * Tabela MET própria e pequena (musculação). Valores a CONFERIR na fonte em T-104,
- * que registra aqui o código e a descrição de cada linha do Compendium.
+ * Tabela MET própria e pequena (musculação), conferida no 2024 Adult Compendium
+ * (seção Conditioning Exercise, pacompendium.com):
+ * - leve: 02054, 3,5 MET — resistance (weight) training, multiple exercises, 8–15 reps at varied resistance;
+ * - moderada: 02052, 5,0 MET — resistance (weight) training, squats and deadlifts, slow or explosive effort;
+ * - vigorosa: 02050, 6,0 MET — resistance weight lifting (free weights or machines), powerlifting or bodybuilding, vigorous effort.
+ * O Compendium não tem linhas "leve/moderada" com esse nome para musculação; as duas
+ * primeiras são as linhas mais próximas, e a escolha é uma premissa do modelo.
  */
 export const TRAINING_MET: Readonly<Record<TrainingIntensity, { met: number; compendiumCode: string }>> = {
-  light: { met: 3.5, compendiumCode: 'a conferir' }, // SCAFFOLD: substituir em T-104
-  moderate: { met: 5.0, compendiumCode: 'a conferir' }, // SCAFFOLD: substituir em T-104
-  vigorous: { met: 6.0, compendiumCode: 'a conferir' }, // SCAFFOLD: substituir em T-104
+  light: { met: 3.5, compendiumCode: '02054' },
+  moderate: { met: 5.0, compendiumCode: '02052' },
+  vigorous: { met: 6.0, compendiumCode: '02050' },
 };
+
+/** MET dos segmentos de descanso entre séries (D-E1). */
+export const REST_MET = 1.5;
+/** Segundos por repetição quando o exercício não define (D-E1). */
+export const DEFAULT_SECONDS_PER_REP = 3;
+/** Teto do descanso real quando o exercício não tem descanso planejado. */
+export const UNPLANNED_REST_CAP_SECONDS = 300;
+/** Fração do melhor e1RM a partir da qual a série conta como vigorosa. */
+export const VIGOROUS_E1RM_FRACTION = 0.8;
+/** RIR a partir do qual (para baixo) a série conta como vigorosa. */
+export const VIGOROUS_MAX_RIR = 2;
 
 /**
  * Medidas e preferências para a estimativa. Histórico por `effectiveFrom`:
@@ -100,40 +116,123 @@ export type DailyBalance =
   | { status: 'estimate'; modelVersion: typeof ENERGY_MODEL_VERSION; intakeKcal: number; balance: KcalRange };
 
 /** `10×kg + 6,25×cm − 5×idade + 5` (masculino) ou `− 161` (feminino). */
-export function restingEnergyKcal(_input: { weightKg: number; heightCm: number; ageYears: number; sex: FormulaSex }): number {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-104
+export function restingEnergyKcal(input: { weightKg: number; heightCm: number; ageYears: number; sex: FormulaSex }): number {
+  const base = 10 * input.weightKg + 6.25 * input.heightCm - 5 * input.ageYears;
+  return base + (input.sex === 'male' ? 5 : -161);
 }
 
 /** `(MET − 1) × kg × horas`: MET líquido, para não contar o repouso duas vezes. */
-export function trainingNetKcal(_met: number, _weightKg: number, _durationSeconds: number): number {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-104
+export function trainingNetKcal(met: number, weightKg: number, durationSeconds: number): number {
+  if (durationSeconds <= 0) return 0;
+  return (met - 1) * weightKg * (durationSeconds / 3600);
 }
 
 /** Perfil vigente no dia: o de maior `effectiveFrom` ≤ `date`. */
-export function profileAt(_profiles: readonly EnergyProfile[], _date: LocalDate): EnergyProfile | undefined {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-104
+export function profileAt(profiles: readonly EnergyProfile[], date: LocalDate): EnergyProfile | undefined {
+  let best: EnergyProfile | undefined;
+  for (const p of profiles) {
+    if (p.effectiveFrom <= date && (!best || p.effectiveFrom > best.effectiveFrom)) best = p;
+  }
+  return best;
 }
 
 /** Último peso registrado até o fim do dia `date`. */
-export function weightAt(_logs: readonly WeightLog[], _date: LocalDate): WeightLog | undefined {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-104
+export function weightAt(logs: readonly WeightLog[], date: LocalDate): WeightLog | undefined {
+  let best: WeightLog | undefined;
+  for (const w of logs) {
+    if (w.localDate > date) continue;
+    if (
+      !best ||
+      w.localDate > best.localDate ||
+      (w.localDate === best.localDate && w.recordedAtUtc > best.recordedAtUtc)
+    ) {
+      best = w;
+    }
+  }
+  return best;
 }
 
-export function estimateDay(_input: {
+function durationSecondsBetween(startUtc: IsoUtc, endUtc: IsoUtc): number {
+  const ms = Date.parse(endUtc) - Date.parse(startUtc);
+  return Number.isFinite(ms) && ms > 0 ? ms / 1000 : 0;
+}
+
+const intensityLabel: Readonly<Record<TrainingIntensity, string>> = {
+  light: 'leve',
+  moderate: 'moderada',
+  vigorous: 'vigorosa',
+};
+
+export function estimateDay(input: {
   localDate: LocalDate;
   profile: EnergyProfile | undefined;
   weightGrams: number | undefined;
   trainings: readonly TrainingForEnergy[];
 }): DailyEnergyEstimate {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-104
+  const { localDate, profile, weightGrams } = input;
+  const missing: MissingInput[] = [];
+  if (weightGrams === undefined) missing.push('weight');
+  if (profile?.heightCm === undefined) missing.push('height');
+  if (profile?.birthYear === undefined) missing.push('birthYear');
+  if (profile?.sex === undefined) missing.push('sex');
+  if (profile?.activityLevel === undefined) missing.push('activityLevel');
+  if (
+    missing.length > 0 ||
+    !profile ||
+    weightGrams === undefined ||
+    profile.heightCm === undefined ||
+    profile.birthYear === undefined ||
+    profile.sex === undefined ||
+    profile.activityLevel === undefined
+  ) {
+    return { ok: false, modelVersion: ENERGY_MODEL_VERSION, localDate, missing };
+  }
+
+  const weightKg = weightGrams / 1000;
+  const ageYears = Number(localDate.slice(0, 4)) - profile.birthYear;
+  const reeKcal = restingEnergyKcal({ weightKg, heightCm: profile.heightCm, ageYears, sex: profile.sex });
+  const activityFactor = ACTIVITY_FACTORS[profile.activityLevel];
+  const met = TRAINING_MET[profile.trainingIntensity];
+  const trainingKcal = input.trainings.reduce(
+    (sum, t) => sum + trainingNetKcal(met.met, weightKg, durationSecondsBetween(t.startedAtUtc, t.endedAtUtc)),
+    0,
+  );
+  const daily = reeKcal * activityFactor;
+
+  return {
+    ok: true,
+    modelVersion: ENERGY_MODEL_VERSION,
+    localDate,
+    reeKcal,
+    activityFactor,
+    trainingNetKcal: trainingKcal,
+    expenditure: {
+      min: daily * (1 - REE_MARGIN) + trainingKcal * (1 - TRAINING_MARGIN),
+      max: daily * (1 + REE_MARGIN) + trainingKcal * (1 + TRAINING_MARGIN),
+    },
+    assumptions: [
+      `Repouso pela fórmula de Mifflin-St Jeor, margem de ±${REE_MARGIN * 100}%.`,
+      `Idade aproximada pelo ano de nascimento (${ageYears} anos, ±1 ano).`,
+      `Fator de atividade do dia a dia: ${activityFactor}.`,
+      `Treino: MET ${met.met} (intensidade ${intensityLabel[profile.trainingIntensity]}, Compendium ${met.compendiumCode}), margem de ±${TRAINING_MARGIN * 100}%.`,
+      `Fonte do MET: ${MET_SOURCE}`,
+    ],
+  };
 }
 
 /**
  * `ingestão informada − gasto estimado`, como faixa. `intakeKcal` ausente
  * (nenhuma refeição registrada no dia) ⇒ "ingestão incompleta", sem conclusão.
  */
-export function dailyBalance(_intakeKcal: number | undefined, _estimate: DailyEnergyEstimate): DailyBalance {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-104
+export function dailyBalance(intakeKcal: number | undefined, estimate: DailyEnergyEstimate): DailyBalance {
+  if (intakeKcal === undefined) return { status: 'incomplete_intake' };
+  if (!estimate.ok) return { status: 'missing_inputs', missing: estimate.missing };
+  return {
+    status: 'estimate',
+    modelVersion: ENERGY_MODEL_VERSION,
+    intakeKcal,
+    balance: { min: intakeKcal - estimate.expenditure.max, max: intakeKcal - estimate.expenditure.min },
+  };
 }
 
 /** Série como a estimativa de gasto precisa (D-E1). */
@@ -157,17 +256,73 @@ export interface TrainingSessionEnergy {
   modelVersion: typeof ENERGY_MODEL_VERSION;
 }
 
+function setWorkSeconds(set: SetForEnergy, secondsPerRep: number | undefined): number {
+  if (set.durationSeconds !== undefined) return Math.max(0, set.durationSeconds);
+  return Math.max(0, set.reps ?? 0) * (secondsPerRep ?? DEFAULT_SECONDS_PER_REP);
+}
+
+function setIntensity(set: SetForEnergy, bestE1rmGrams: number | undefined): TrainingIntensity {
+  if (set.isWarmup) return 'light';
+  if (set.rir !== undefined && set.rir <= VIGOROUS_MAX_RIR) return 'vigorous';
+  if (
+    set.loadGrams !== undefined &&
+    bestE1rmGrams !== undefined &&
+    bestE1rmGrams > 0 &&
+    set.loadGrams >= VIGOROUS_E1RM_FRACTION * bestE1rmGrams
+  ) {
+    return 'vigorous';
+  }
+  return 'moderate';
+}
+
+/** Descanso real entre a série anterior e a atual, com o teto do descanso planejado da anterior. */
+function restBetween(previous: SetForEnergy, current: SetForEnergy, currentWork: number, plannedRest: number | undefined): number {
+  if (!previous.loggedAtUtc || !current.loggedAtUtc) return plannedRest ?? 0;
+  const gapSeconds = (Date.parse(current.loggedAtUtc) - Date.parse(previous.loggedAtUtc)) / 1000;
+  if (!Number.isFinite(gapSeconds)) return plannedRest ?? 0;
+  const rest = Math.max(0, gapSeconds - currentWork);
+  const cap = plannedRest !== undefined ? 2 * plannedRest : UNPLANNED_REST_CAP_SECONDS;
+  return Math.min(rest, cap);
+}
+
 /**
  * Gasto de uma sessão por segmentos de trabalho e descanso (D-E1).
  * `plannedRestSeconds` por exercício limita o descanso real a 2× o planejado.
  */
-export function trainingSessionEnergy(_input: {
+export function trainingSessionEnergy(input: {
   sets: readonly SetForEnergy[];
   secondsPerRepByExercise: Readonly<Record<string, number | undefined>>;
   plannedRestSecondsByExercise: Readonly<Record<string, number | undefined>>;
   bestE1rmGramsByExercise: Readonly<Record<string, number | undefined>>;
   weightKg: number;
 }): TrainingSessionEnergy {
-  // SCAFFOLD: substituir em T-104
-  throw new Error('não implementado');
+  const sets = [...input.sets].sort((a, b) => (a.loggedAtUtc < b.loggedAtUtc ? -1 : a.loggedAtUtc > b.loggedAtUtc ? 1 : 0));
+  let workSeconds = 0;
+  let restSeconds = 0;
+  let volumeGramReps = 0;
+  let point = 0;
+
+  sets.forEach((set, i) => {
+    const work = setWorkSeconds(set, input.secondsPerRepByExercise[set.exerciseId]);
+    const met = TRAINING_MET[setIntensity(set, input.bestE1rmGramsByExercise[set.exerciseId])].met;
+    workSeconds += work;
+    point += trainingNetKcal(met, input.weightKg, work);
+    if (!set.isWarmup && set.loadGrams !== undefined && set.reps !== undefined) {
+      volumeGramReps += set.loadGrams * set.reps;
+    }
+    const previous = sets[i - 1];
+    if (previous) {
+      const rest = restBetween(previous, set, work, input.plannedRestSecondsByExercise[previous.exerciseId]);
+      restSeconds += rest;
+      point += trainingNetKcal(REST_MET, input.weightKg, rest);
+    }
+  });
+
+  return {
+    workSeconds,
+    restSeconds,
+    volumeGramReps,
+    kcal: { min: point * (1 - TRAINING_MARGIN), max: point * (1 + TRAINING_MARGIN), point },
+    modelVersion: ENERGY_MODEL_VERSION,
+  };
 }
