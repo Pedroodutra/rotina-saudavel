@@ -145,7 +145,8 @@ describe('BackupService.exportFile', () => {
     const payload = await decryptBackup(await arquivo.text(), SENHA);
 
     expect(Object.keys(payload.tables).sort()).toEqual([...USER_DATA_TABLES].sort());
-    for (const t of USER_DATA_TABLES) expect(payload.tables[t]).toHaveLength(1);
+    // A semente grava 2 recurrencePlans (água e medicamento): comparar com a contagem da origem.
+    for (const t of USER_DATA_TABLES) expect(payload.tables[t]).toHaveLength(await origem.db.table(t).count());
   });
 
   it('dentro do payload os campos de medicamento vêm decifrados, sem os campos *Enc', { timeout: TEMPO }, async () => {
