@@ -1,21 +1,33 @@
 import type { RotinaDB } from '../db';
 import type { IsoUtc } from '../../domain/types';
-import type { ConsentRecord, ConsentScope } from '../../domain/consent';
+import { hasActiveConsent, type ConsentRecord, type ConsentScope } from '../../domain/consent';
 
-/** Consentimentos de Ciclo e Balanço: gravar, revogar e consultar o vigente. */
+/**
+ * Consentimentos de Ciclo e Balanço: gravar, revogar e consultar o vigente.
+ * Ficam em claro (D9). `grant` pode rodar dentro de uma transação maior que inclua `consentRecords`.
+ */
 export class ConsentRepository {
   constructor(private readonly db: RotinaDB) {}
 
-  async grant(_scope: ConsentScope, _policyVersion: string, _nowUtc: IsoUtc): Promise<ConsentRecord> {
-    void this.db;
-    throw new Error('não implementado'); // SCAFFOLD: substituir em T-107
+  async grant(scope: ConsentScope, policyVersion: string, nowUtc: IsoUtc): Promise<ConsentRecord> {
+    const record: ConsentRecord = { id: crypto.randomUUID(), scope, policyVersion, grantedAtUtc: nowUtc };
+    await this.db.consentRecords.add(record);
+    return record;
   }
 
-  async revoke(_scope: ConsentScope, _nowUtc: IsoUtc): Promise<void> {
-    throw new Error('não implementado'); // SCAFFOLD: substituir em T-107
+  /** Marca a revogação em todos os consentimentos vigentes do escopo; não apaga nada. */
+  async revoke(scope: ConsentScope, nowUtc: IsoUtc): Promise<void> {
+    await this.db.transaction('rw', this.db.consentRecords, async () => {
+      await this.db.consentRecords
+        .where('scope')
+        .equals(scope)
+        .filter((r) => r.revokedAtUtc === undefined)
+        .modify({ revokedAtUtc: nowUtc });
+    });
   }
 
-  async isActive(_scope: ConsentScope, _policyVersion: string): Promise<boolean> {
-    throw new Error('não implementado'); // SCAFFOLD: substituir em T-107
+  async isActive(scope: ConsentScope, policyVersion: string): Promise<boolean> {
+    const records = await this.db.consentRecords.where('scope').equals(scope).toArray();
+    return hasActiveConsent(records, scope, policyVersion);
   }
 }

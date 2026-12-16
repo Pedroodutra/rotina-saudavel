@@ -15,6 +15,6 @@ export interface ConsentRecord {
 }
 
 /** Existe consentimento não revogado para o escopo, na versão atual do texto? */
-export function hasActiveConsent(_records: readonly ConsentRecord[], _scope: ConsentScope, _policyVersion: string): boolean {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-107
+export function hasActiveConsent(records: readonly ConsentRecord[], scope: ConsentScope, policyVersion: string): boolean {
+  return records.some((r) => r.scope === scope && r.policyVersion === policyVersion && r.revokedAtUtc === undefined);
 }
