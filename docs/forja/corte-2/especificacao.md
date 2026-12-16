@@ -1,6 +1,6 @@
 # Especificação — Rotina Saudável PWA (corte 2)
 
-**Data:** 16/12/2026 · **Base:** corte 1 (PR #1, já na `main`) + seções 4.4, 4.6, 4.7 e 5 do `docs/Plano_Rotina_Saudavel_v2_3.md` · **Status:** aguardando aprovação (Portão 1)
+**Data:** 16/12/2026 · **Base:** corte 1 (PR #1, já na `main`) + seções 4.4, 4.6, 4.7 e 5 do `docs/Plano_Rotina_Saudavel_v2_3.md` · **Status:** aprovada por Pedro em 16/12/2026, com o acréscimo da H15 (balanço energético estimado)
 
 ## 1. Objetivo
 Completar os módulos do plano que ficaram fora do corte 1: **Alimentação (Dieta)**, **Foco**, **Ciclo menstrual** e **XP/níveis**, com a mesma arquitetura (domínio puro → dados → UI), 100% offline.
@@ -24,7 +24,7 @@ Completar os módulos do plano que ficaram fora do corte 1: **Alimentação (Die
 - Refeições (café da manhã, almoço, lanche, jantar ou nome livre) com vários itens; editar ou remover um item sem apagar a refeição.
 - Modelos de refeição: salvar uma refeição como modelo e registrá-la de novo com um toque.
 - Totais por dia e por semana da **ingestão informada**.
-- Metas manuais opcionais (kcal e macros). O app **não** recomenda meta, déficit, superávit nem TMB/TDEE e **não** soma "calorias queimadas".
+- Metas manuais opcionais (kcal e macros). O app **não** recomenda meta, déficit nem superávit. O gasto estimado fica na H15, separado da ingestão informada.
 
 ### H11 — Foco
 - Planos de atividade: nome, duração-alvo, dias da semana e meta semanal em minutos, com revisão. Arquivar um plano não apaga o histórico.
@@ -50,13 +50,27 @@ Completar os módulos do plano que ficaram fora do corte 1: **Alimentação (Die
 - O nível nunca cai por inatividade e não existe sequência punitiva. A tela mostra o percentual semanal de planos cumpridos (treinos planejados + metas de foco), sem contar descanso.
 - Excluir um módulo apaga também os lançamentos de XP desse módulo, na mesma transação.
 
+### H15 — Gasto e balanço energético estimados (decisão do Pedro, muda a seção 4.4 do plano)
+Esta história substitui a proibição da seção 4.4 do plano e segue a regra 7 da seção 3: toda estimativa mostra **fonte, premissas, margem de erro e versão da fórmula**.
+- **Opt-in:** fica desligado até a pessoa ativar em Perfil. Ao ativar, aparece uma explicação curta e um consentimento gravado.
+- **Medidas pessoais:** peso (`weight_logs`, histórico com data), altura, ano de nascimento e sexo usado na fórmula. Tudo opcional e cifrado. Sem esses dados, a estimativa não é calculada e o app mostra o que falta.
+- **Gasto em repouso (REE):** Mifflin-St Jeor, `10×kg + 6,25×cm − 5×idade + 5` (sexo masculino) ou `− 161` (feminino). Margem exibida de ±10%.
+- **Atividade do dia a dia (fora do treino):** a pessoa escolhe um nível, cada um com um fator: sentada a maior parte do dia (1,2), em pé ou andando (1,4) ou trabalho físico (1,6). Ela pode trocar quando quiser.
+- **Gasto do treino:** `kcal = (MET − 1) × peso_kg × horas`. Usa o MET **líquido** para não contar o repouso duas vezes. O MET vem de uma tabela própria e pequena de intensidades, com valores do *2024 Adult Compendium of Physical Activities*, citado na tela. Musculação, por exemplo, pode ser leve, moderada ou vigorosa. A duração é o tempo real da sessão confirmada (início → conclusão). Margem exibida de ±25%. Treino pulado ou descartado não entra no gasto.
+- **Foco não gasta energia extra** (é atividade sentada) e não entra no cálculo.
+- **Balanço do dia:** `ingestão informada − (REE × fator + Σ gasto líquido dos treinos)`, mostrado como faixa (mínimo–máximo pelas margens) com o rótulo "estimativa". Se faltar registro de refeições no dia, aparece "ingestão incompleta", sem tirar conclusão.
+- **Histórico:** gráfico simples de 7 e 30 dias com ingestão, gasto estimado e o peso registrado, para a pessoa comparar a tendência do peso com o balanço estimado. O app **não** prevê perda de peso, **não** usa a regra de 7.700 kcal/kg e **não** recomenda déficit, meta ou piso calórico.
+- **Rastreabilidade:** cada estimativa diária gravada ou exportada leva a versão da fórmula (`energy-model@1`), para que uma mudança futura não reescreva o histórico em silêncio.
+- **Não dá XP** e não gera alerta nem cor de "bom/ruim".
+- **Texto fixo na tela:** estimativas populacionais podem errar bastante para uma pessoa; condições de saúde, gravidez/lactação ou orientação profissional prevalecem.
+
 ### H14 — Integração
 - Hoje passa a mostrar o cronômetro de Foco ativo (com atalho), o total de calorias informado no dia e o nível atual.
 - Ajustes: excluir por módulo ganha Alimentação, Foco e Ciclo. O backup inclui todas as tabelas novas.
 - O `.ics` e os alarmes continuam cobrindo só água e remédios (Foco fica fora deste corte; dá para incluir depois).
 
 ## 4. Fora de escopo
-Base de alimentos externa (TACO, Open Food Facts), leitor de código de barras, recomendação nutricional, previsão de ciclo, bloqueio de apps no Foco, itens cosméticos, ranking ou desafios, sincronização.
+Gasto por sensor ou relógio (Health Connect/Apple Health), base de alimentos externa (TACO, Open Food Facts), leitor de código de barras, recomendação nutricional, previsão de ciclo, bloqueio de apps no Foco, itens cosméticos, ranking ou desafios, sincronização.
 
 ## 5. Requisitos não funcionais
 Os mesmos do corte 1: offline total, nenhuma rede, bundle inicial < 300 KB gzip, acessibilidade AA, domínio puro testado e CI local (`npm run ci`) verde. Os textos seguem sem culpa nem urgência.
