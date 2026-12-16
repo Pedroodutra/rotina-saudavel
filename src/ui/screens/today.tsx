@@ -170,13 +170,17 @@ export function TodayScreen({ data, onOpenTraining }: TodayScreenProps) {
     }
 
     const { plan, response } = item;
+    // Descrição acessível dos botões: o leitor de tela diz de qual remédio e horário é cada "Tomei".
+    const descId = `dose-${occurrence.occurrenceKey.replace(/[^A-Za-z0-9_-]/g, '_')}`;
     return (
       <li key={occurrence.occurrenceKey} class={response.kind === 'answered' ? 'card card--done' : 'card'}>
         <div class="card__head">
           {time}
           <span class="tag">Remédio</span>
         </div>
-        <p class="card__title">{plan.name}</p>
+        <p class="card__title" id={descId}>
+          {plan.name} <span class="visually-hidden">às {occurrence.localTime}</span>
+        </p>
         {plan.instructions.trim() !== '' && <p class="card__detail">{plan.instructions}</p>}
         {response.kind === 'answered' ? (
           <p class="card__status card__status--done">{ANSWER_LABEL[response.status]}</p>
@@ -184,15 +188,15 @@ export function TodayScreen({ data, onOpenTraining }: TodayScreenProps) {
           <>
             {response.kind === 'no_response' && <p class="card__status">Sem resposta registrada</p>}
             <div class="card__actions">
-              <button type="button" class="btn" disabled={busy} onClick={() => answerDose(occurrence, 'taken')}>
+              <button type="button" class="btn" disabled={busy} aria-describedby={descId} onClick={() => answerDose(occurrence, 'taken')}>
                 Tomei
               </button>
               {response.kind === 'no_response' && (
-                <button type="button" class="btn" disabled={busy} onClick={() => answerDose(occurrence, 'taken_late')}>
+                <button type="button" class="btn" disabled={busy} aria-describedby={descId} onClick={() => answerDose(occurrence, 'taken_late')}>
                   Tomei com atraso
                 </button>
               )}
-              <button type="button" class="btn" disabled={busy} onClick={() => answerDose(occurrence, 'not_taken')}>
+              <button type="button" class="btn" disabled={busy} aria-describedby={descId} onClick={() => answerDose(occurrence, 'not_taken')}>
                 Não tomei
               </button>
             </div>
