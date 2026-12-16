@@ -292,10 +292,13 @@ describe('expandPlan — daily_window (água)', () => {
   });
 });
 
+// Âncora anterior às datas de horário de verão de 2026 testadas abaixo.
+const ANCORA_DST = '2026-01-01';
+
 describe('expandPlan — horário de verão (device_local)', () => {
   it('horário inexistente: 02:30 em Nova York em 2026-03-08 vira 03:00 efetivo, mantendo 02:30 nominal', () => {
     const [o] = expandPlan(
-      plano({ type: 'daily', times: ['02:30'] }, { timeZoneId: NOVA_YORK }),
+      plano({ type: 'daily', times: ['02:30'] }, { timeZoneId: NOVA_YORK, anchorDate: ANCORA_DST }),
       '2026-03-08',
       '2026-03-08',
     );
@@ -306,7 +309,7 @@ describe('expandPlan — horário de verão (device_local)', () => {
 
   it('horário inexistente: a chave usa o horário nominal, não o efetivo', () => {
     const [o] = expandPlan(
-      plano({ type: 'daily', times: ['02:30'] }, { timeZoneId: NOVA_YORK }),
+      plano({ type: 'daily', times: ['02:30'] }, { timeZoneId: NOVA_YORK, anchorDate: ANCORA_DST }),
       '2026-03-08',
       '2026-03-08',
     );
@@ -316,7 +319,7 @@ describe('expandPlan — horário de verão (device_local)', () => {
 
   it('nos dias vizinhos ao buraco o horário efetivo é igual ao nominal', () => {
     const ocorrencias = expandPlan(
-      plano({ type: 'daily', times: ['02:30'] }, { timeZoneId: NOVA_YORK }),
+      plano({ type: 'daily', times: ['02:30'] }, { timeZoneId: NOVA_YORK, anchorDate: ANCORA_DST }),
       '2026-03-07',
       '2026-03-09',
     );
@@ -325,7 +328,7 @@ describe('expandPlan — horário de verão (device_local)', () => {
 
   it('horário repetido: 01:30 em Nova York em 2026-11-01 gera uma só ocorrência, na primeira passagem (EDT)', () => {
     const ocorrencias = expandPlan(
-      plano({ type: 'daily', times: ['01:30'] }, { timeZoneId: NOVA_YORK }),
+      plano({ type: 'daily', times: ['01:30'] }, { timeZoneId: NOVA_YORK, anchorDate: ANCORA_DST }),
       '2026-11-01',
       '2026-11-01',
     );
@@ -338,7 +341,7 @@ describe('expandPlan — horário de verão (device_local)', () => {
     const ocorrencias = expandPlan(
       plano(
         { type: 'daily_window', start: '01:00', end: '04:00', intervalMinutes: 30 },
-        { moduleType: 'water', timeZoneId: NOVA_YORK },
+        { moduleType: 'water', timeZoneId: NOVA_YORK, anchorDate: ANCORA_DST },
       ),
       '2026-03-08',
       '2026-03-08',
