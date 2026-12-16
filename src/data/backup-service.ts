@@ -13,10 +13,17 @@ import {
 import type { FieldCipher } from './field-cipher';
 import { openJson, sealJson } from './sealed';
 import { backfillTrainingXp } from './xp-backfill';
+import { toPayload as cyclePayload } from './repositories/cycle-repo';
 import { BackupError, decryptBackup, encryptBackup, type BackupPayload } from '../domain/backup';
+import { validateCycleEntry, type CycleEntry } from '../domain/cycle';
+import { validateEnergyProfile, validateWeightLog, type EnergyProfile, type WeightLog } from '../domain/energy';
+import type { ValidationResult } from '../domain/types';
 
 const SCHEMA_VERSION = 1;
 const FILE_TYPE = 'application/json';
+
+/** Maior arquivo de backup aceito na importação (caracteres do texto, ~50 MB). */
+export const MAX_BACKUP_FILE_CHARS = 50 * 1024 * 1024;
 
 type Row = Record<string, unknown>;
 type TableRows = Record<UserDataTable, Row[]>;
@@ -146,6 +153,9 @@ export class BackupService {
   }
 
   async importFile(fileText: string, password: string): Promise<void> {
+    if (fileText.length > MAX_BACKUP_FILE_CHARS) {
+      throw invalid('Arquivo de backup grande demais para importar.');
+    }
     const payload = await decryptBackup(fileText, password);
     const { rows: plain, legacy } = validateTables(payload);
     const rows = await this.mapTables(plain, 'seal');
@@ -224,5 +234,24 @@ function validateTables(payload: unknown): { rows: TableRows; legacy: boolean } 
       if (k in r) requireString(r[k], k);
     }
   }
+  rows.cycleEntries = rows.cycleEntries.map(checkCycleEntry);
+  for (const r of rows.weightLogs) checkWith('weightLogs', validateWeightLog(r as unknown as WeightLog));
+  for (const r of rows.energyProfiles) checkWith('energyProfiles', validateEnergyProfile(r as unknown as EnergyProfile));
   return { rows, legacy: !('xpLedger' in tables) };
+}
+
+function checkWith(table: string, result: ValidationResult): void {
+  if (!result.ok) throw invalid(`Registro inválido em ${table} no backup: ${result.errors.join(' ')}`);
+}
+
+/**
+ * Valida pelo domínio e remonta o registro por lista branca de campos (o mesmo
+ * `toPayload` do CycleRepository): nada de campo extra vai para o blob cifrado.
+ */
+function checkCycleEntry(row: Row): Row {
+  const entry = row as unknown as CycleEntry;
+  const id = requireString(entry.id, 'cycleEntries.id');
+  const createdAtUtc = requireString(entry.createdAtUtc, 'cycleEntries.createdAtUtc');
+  checkWith('cycleEntries', validateCycleEntry(entry));
+  return { id, ...cyclePayload(entry), createdAtUtc };
 }

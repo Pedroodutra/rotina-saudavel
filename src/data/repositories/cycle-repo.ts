@@ -11,7 +11,7 @@ const PROFILE_ID: ProfileRecord['id'] = 'singleton';
 type CyclePayload = Omit<CycleEntry, 'id' | 'createdAtUtc'>;
 
 /** Copia só os campos informados (nada de campo extra nem `undefined` dentro do blob). */
-function toPayload(entry: CyclePayload): CyclePayload {
+export function toPayload(entry: CyclePayload): CyclePayload {
   const payload: CyclePayload = {
     entryType: entry.entryType,
     occurredOn: entry.occurredOn,

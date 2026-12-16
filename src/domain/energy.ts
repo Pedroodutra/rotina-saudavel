@@ -1,4 +1,5 @@
-import type { IsoUtc, LocalDate, TimeZoneId } from './types';
+import { isLocalDate } from './time';
+import type { IsoUtc, LocalDate, TimeZoneId, ValidationResult } from './types';
 
 /**
  * Gasto e balanço energético ESTIMADOS (H15). Regra 7 da seção 3 do plano: toda
@@ -79,6 +80,98 @@ export interface WeightLog {
   localDate: LocalDate;
   timeZoneId: TimeZoneId;
   createdAtUtc: IsoUtc;
+}
+
+/** Limites de coerência das medidas do perfil (os mesmos da tela de Balanço). */
+export const HEIGHT_CM_MIN = 50;
+export const HEIGHT_CM_MAX = 260;
+export const BIRTH_YEAR_MIN = 1900;
+export const BIRTH_YEAR_MAX = 2100;
+
+const FORMULA_SEXES: ReadonlySet<string> = new Set<FormulaSex>(['male', 'female']);
+const ENERGY_PROFILE_FIELDS: ReadonlySet<string> = new Set([
+  'id',
+  'effectiveFrom',
+  'heightCm',
+  'birthYear',
+  'sex',
+  'activityLevel',
+  'trainingIntensity',
+  'createdAtUtc',
+]);
+const WEIGHT_LOG_FIELDS: ReadonlySet<string> = new Set([
+  'id',
+  'weightGrams',
+  'recordedAtUtc',
+  'localDate',
+  'timeZoneId',
+  'createdAtUtc',
+]);
+
+function isIsoInstant(value: unknown): boolean {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
+}
+
+function unknownFields(value: object, known: ReadonlySet<string>): string[] {
+  return Object.keys(value).filter((k) => !known.has(k));
+}
+
+/**
+ * Confere um perfil vindo de fora (ex.: backup): só campos conhecidos, `effectiveFrom`
+ * data local real, altura e ano dentro dos limites e enums da lista fechada.
+ */
+export function validateEnergyProfile(profile: EnergyProfile): ValidationResult {
+  const errors: string[] = [];
+  const p = profile as unknown as Record<string, unknown>;
+  const extra = unknownFields(p, ENERGY_PROFILE_FIELDS);
+  if (extra.length > 0) errors.push(`Campo desconhecido no perfil: ${extra.join(', ')}.`);
+  if (typeof p.id !== 'string' || p.id === '') errors.push('Perfil sem id.');
+  if (typeof p.effectiveFrom !== 'string' || !isLocalDate(p.effectiveFrom)) {
+    errors.push('Data de início do perfil inválida.');
+  }
+  if (!isIsoInstant(p.createdAtUtc)) errors.push('Data de criação do perfil inválida.');
+  if (p.heightCm !== undefined) {
+    const h = p.heightCm;
+    if (typeof h !== 'number' || !Number.isFinite(h) || h < HEIGHT_CM_MIN || h > HEIGHT_CM_MAX) {
+      errors.push(`Altura deve ser um número entre ${HEIGHT_CM_MIN} e ${HEIGHT_CM_MAX} cm.`);
+    }
+  }
+  if (p.birthYear !== undefined) {
+    const y = p.birthYear;
+    if (typeof y !== 'number' || !Number.isInteger(y) || y < BIRTH_YEAR_MIN || y > BIRTH_YEAR_MAX) {
+      errors.push(`Ano de nascimento deve ser inteiro entre ${BIRTH_YEAR_MIN} e ${BIRTH_YEAR_MAX}.`);
+    }
+  }
+  if (p.sex !== undefined && (typeof p.sex !== 'string' || !FORMULA_SEXES.has(p.sex))) {
+    errors.push('Sexo da fórmula desconhecido.');
+  }
+  if (p.activityLevel !== undefined && (typeof p.activityLevel !== 'string' || !Object.hasOwn(ACTIVITY_FACTORS, p.activityLevel))) {
+    errors.push('Nível de atividade desconhecido.');
+  }
+  if (typeof p.trainingIntensity !== 'string' || !Object.hasOwn(TRAINING_MET, p.trainingIntensity)) {
+    errors.push('Intensidade de treino desconhecida.');
+  }
+  return errors.length === 0 ? { ok: true } : { ok: false, errors };
+}
+
+/**
+ * Confere um registro de peso vindo de fora (ex.: backup): só campos conhecidos,
+ * `weightGrams` inteiro > 0, `localDate` data real e instantes ISO.
+ */
+export function validateWeightLog(log: WeightLog): ValidationResult {
+  const errors: string[] = [];
+  const w = log as unknown as Record<string, unknown>;
+  const extra = unknownFields(w, WEIGHT_LOG_FIELDS);
+  if (extra.length > 0) errors.push(`Campo desconhecido no peso: ${extra.join(', ')}.`);
+  if (typeof w.id !== 'string' || w.id === '') errors.push('Peso sem id.');
+  if (typeof w.weightGrams !== 'number' || !Number.isInteger(w.weightGrams) || w.weightGrams <= 0) {
+    errors.push('Peso deve ser um número inteiro de gramas maior que zero.');
+  }
+  if (!isIsoInstant(w.recordedAtUtc)) errors.push('Instante da pesagem inválido.');
+  if (typeof w.localDate !== 'string' || !isLocalDate(w.localDate)) errors.push('Data local do peso inválida.');
+  if (typeof w.timeZoneId !== 'string' || w.timeZoneId === '') errors.push('Fuso do peso inválido.');
+  if (!isIsoInstant(w.createdAtUtc)) errors.push('Data de criação do peso inválida.');
+  return errors.length === 0 ? { ok: true } : { ok: false, errors };
 }
 
 /** Treino CONCLUÍDO e confirmado (pulado/descartado nunca chega aqui). */
