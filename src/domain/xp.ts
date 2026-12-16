@@ -142,12 +142,17 @@ export function levelProgress(totalXp: number): LevelProgress {
   return { level, totalXp, currentThreshold, nextThreshold, progress };
 }
 
-/** % semanal de planos cumpridos (treinos planejados + metas de foco), sem contar descanso. `null` se nada foi planejado. */
+/**
+ * % semanal de planos cumpridos (treinos planejados + metas de foco), sem contar descanso.
+ * Meta de foco 0 (ou menor) conta como "sem meta" e fica fora da conta. Arredonda para
+ * baixo (199/200 ⇒ 99), em inteiros para evitar erro de ponto flutuante. `null` se nada foi planejado.
+ */
 export function weeklyAdherencePercent(input: WeeklyAdherenceInput): number | null {
   const planned = Math.max(0, input.plannedTrainings);
   const completed = Math.min(planned, Math.max(0, input.completedTrainings));
-  const focusMet = input.focusGoals.filter((g) => g.validSeconds >= g.weeklyTargetSeconds).length;
-  const total = planned + input.focusGoals.length;
+  const goals = input.focusGoals.filter((g) => g.weeklyTargetSeconds > 0);
+  const focusMet = goals.filter((g) => g.validSeconds >= g.weeklyTargetSeconds).length;
+  const total = planned + goals.length;
   if (total === 0) return null;
-  return Math.round(((completed + focusMet) / total) * 100);
+  return Math.floor(((completed + focusMet) * 100) / total);
 }

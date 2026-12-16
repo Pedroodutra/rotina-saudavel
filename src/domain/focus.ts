@@ -62,14 +62,24 @@ export interface FocusWeekSummary {
   weeklyTargetSeconds?: number;
 }
 
+/** Mesmo limite de nome usado na Alimentação (T-101). */
+export const MAX_FOCUS_NAME_LENGTH = 120;
+
 export function validateFocusPlan(plan: FocusPlan): ValidationResult {
   const errors: string[] = [];
-  if (plan.name.trim() === '') errors.push('Informe o nome da atividade.');
+  const name = plan.name.trim();
+  if (name === '') errors.push('Informe o nome da atividade.');
+  else if (name.length > MAX_FOCUS_NAME_LENGTH) {
+    errors.push(`O nome da atividade deve ter no máximo ${MAX_FOCUS_NAME_LENGTH} caracteres.`);
+  }
   if (!Number.isInteger(plan.targetDurationSeconds) || plan.targetDurationSeconds <= 0) {
     errors.push('A duração-alvo deve ser um número inteiro de segundos maior que zero.');
   }
   if (plan.weekdays.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) {
     errors.push('Dias da semana inválidos (use 0 = domingo … 6 = sábado).');
+  }
+  if (new Set(plan.weekdays).size !== plan.weekdays.length) {
+    errors.push('Há dias da semana repetidos.');
   }
   if (
     plan.weeklyTargetSeconds !== undefined &&
@@ -164,14 +174,27 @@ export function needsExpiredConfirmation(session: FocusSession, nowUtc: IsoUtc):
   return session.status === 'active' && ms(nowUtc) > ms(targetEndsAt(session));
 }
 
-/** Conclui em `endUtc` com a origem dada; fecha a pausa aberta e grava o tempo válido. */
+/**
+ * Corta as pausas no fim da sessão: a pausa que passa de `endUtc` termina em
+ * `endUtc` e a que começa depois dele some. Assim um fim ajustado para dentro
+ * (ou antes) de uma pausa já encerrada nunca deixa pausa fora da sessão. O
+ * tempo válido não muda, porque `validSeconds` já ignorava o trecho além do fim.
+ */
+function clipPausesAt(pauses: readonly FocusPause[], endUtc: IsoUtc): FocusPause[] {
+  const end = ms(endUtc);
+  return pauses
+    .filter((p) => ms(p.startedAtUtc) <= end)
+    .map((p) => (p.endedAtUtc === undefined || ms(p.endedAtUtc) > end ? { ...p, endedAtUtc: endUtc } : p));
+}
+
+/** Conclui em `endUtc` com a origem dada; fecha a pausa aberta, corta as pausas no fim e grava o tempo válido. */
 function finish(session: FocusSession, endUtc: IsoUtc, source: Exclude<EndConfirmationSource, 'discarded'>): FocusSession {
   assertOpen(session, 'encerrar');
   if (ms(endUtc) < ms(session.startedAtUtc)) throw new Error('O fim não pode ser antes do início da sessão.');
   const closed: FocusSession = {
     ...session,
     status: 'completed',
-    pauses: closeOpenPause(session.pauses, endUtc),
+    pauses: clipPausesAt(session.pauses, endUtc),
     endedAtUtc: endUtc,
     endConfirmationSource: source,
   };
@@ -183,11 +206,22 @@ export function completeFocusSession(session: FocusSession, nowUtc: IsoUtc): Foc
   return finish(session, nowUtc, 'normal');
 }
 
-/** Aplica a escolha da recuperação; `manual_end` precisa estar entre o início e agora. */
+/**
+ * Aplica a escolha da recuperação. Só vale para sessão vencida
+ * (`needsExpiredConfirmation`); o fim gravado nunca fica depois de `nowUtc`.
+ * `manual_end` precisa estar entre o início e agora; se cair dentro ou antes de
+ * uma pausa já encerrada, a pausa é cortada nesse fim (ver `clipPausesAt`).
+ */
 export function resolveExpiredSession(session: FocusSession, choice: ExpiredChoice, nowUtc: IsoUtc): FocusSession {
+  if (!needsExpiredConfirmation(session, nowUtc)) {
+    throw new Error('A sessão não está vencida: encerre, pause ou descarte normalmente.');
+  }
   switch (choice.kind) {
-    case 'until_target':
-      return finish(session, targetEndsAt(session), 'expired_target');
+    case 'until_target': {
+      const target = targetEndsAt(session);
+      if (ms(target) > ms(nowUtc)) throw new Error('O horário-alvo ainda não chegou.');
+      return finish(session, target, 'expired_target');
+    }
     case 'manual_end':
       if (ms(choice.endedAtUtc) > ms(nowUtc)) throw new Error('O fim ajustado não pode ser depois de agora.');
       return finish(session, choice.endedAtUtc, 'expired_manual');
