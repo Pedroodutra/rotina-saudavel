@@ -1,0 +1,51 @@
+/* Tela de Treino (T-012). Reaproveita os tokens de src/ui/styles.css. */
+.training h2 { font-size: 1.25rem; margin: 0 0 8px; }
+.training h3 { font-size: 1.125rem; margin: 0 0 8px; }
+.training__next { margin: 16px 0; }
+.training__session { display: grid; gap: 12px; margin: 16px 0; }
+.training__block { margin: 24px 0; display: grid; gap: 12px; }
+.training__days { margin: 0; padding-left: 1.25rem; }
+.training__catalog { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.training__catalog li { padding: 8px 0; border-bottom: 1px solid var(--cor-borda); }
+.training__catalog-name { font-weight: 600; }
+.training__form, .plan-builder { display: grid; gap: 12px; }
+
+.field { display: grid; gap: 4px; font-weight: 600; }
+.field input, .field select {
+  width: 100%; padding: 8px 12px; border-radius: var(--raio); border: 1px solid var(--cor-borda);
+  background: var(--cor-fundo); font-weight: 400;
+}
+.field--check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-right: 12px; }
+.field--check input { width: 22px; height: 22px; min-height: 0; }
+
+fieldset.card { margin: 0; }
+.set-logger__legend { font-weight: 700; font-size: 1.125rem; padding: 0 4px; }
+.set-logger__progress { font-weight: 600; margin: 4px 0 8px; }
+.set-logger__form { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 12px; align-items: end; }
+.set-logger__form .btn { grid-column: 1 / -1; }
+.set-logger__error { grid-column: 1 / -1; margin: 0; }
+.set-logger__suggestion { padding: 12px; border-radius: var(--raio); background: var(--cor-primaria-suave); margin-bottom: 12px; }
+.set-logger__done { margin: 12px 0 0; padding-left: 1.25rem; color: var(--cor-texto-suave); }
+
+.plan-builder__weekdays { border: 1px solid var(--cor-borda); border-radius: var(--raio); }
+.plan-builder__day { display: grid; gap: 12px; }
+.plan-builder__exercise { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--cor-borda); }
+.plan-builder__numbers { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+
+.rest-timer {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px;
+  padding: 14px 16px; border-radius: var(--raio); background: var(--cor-primaria-suave);
+}
+.rest-timer__label { font-weight: 600; }
+.rest-timer__value { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rest-timer__status { flex-basis: 100%; margin: 0; font-weight: 600; color: var(--cor-primaria); }
+.rest-timer__status:empty { display: none; }
+
+.training-confirm__backdrop {
+  position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgb(0 0 0 / 45%);
+}
+.training-confirm {
+  width: 100%; max-width: 28rem; padding: 20px; border-radius: var(--raio);
+  background: var(--cor-fundo); border: 1px solid var(--cor-borda);
+}

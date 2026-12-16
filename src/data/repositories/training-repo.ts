@@ -181,6 +181,21 @@ export class TrainingRepository {
     return record ? { startedAtUtc: record.startedAtUtc, endsAtUtc: record.endsAtUtc } : undefined;
   }
 
+  /** Sessão em andamento da ocorrência (para retomar ao voltar à tela), se houver. */
+  async getInProgressSession(occurrenceKey: string): Promise<WorkoutSession | undefined> {
+    return this.inProgressSessionFor(occurrenceKey);
+  }
+
+  /** Timer de descanso em andamento de uma sessão específica (ignora timers de outras sessões). */
+  async getRunningRestTimerFor(sessionId: string): Promise<RestTimer | undefined> {
+    const record = await this.db.restTimers
+      .where('status')
+      .equals('running')
+      .filter((t) => t.sessionId === sessionId)
+      .first();
+    return record ? { startedAtUtc: record.startedAtUtc, endsAtUtc: record.endsAtUtc } : undefined;
+  }
+
   private async inProgressSessionFor(occurrenceKey: string): Promise<WorkoutSession | undefined> {
     return this.db.workoutSessions
       .where('occurrenceKey')
