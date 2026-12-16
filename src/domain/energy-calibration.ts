@@ -3,6 +3,11 @@
  * Compara a ingestão informada (só dias marcados como completos) com a
  * tendência do peso para estimar o gasto observado, e combina com a fórmula
  * por um peso de confiança `w`. ρ (kcal/kg) é usado só retrospectivamente.
+ *
+ * Entrada: no máximo um `CalibrationDay` por data. Se a mesma data vier
+ * repetida, o último item da lista vence. Valores não finitos (NaN, ±∞) em
+ * `intakeKcal`, `weightKg` e `formulaKcal` são tratados como ausentes, assim
+ * como `formulaKcal ≤ 0`.
  */
 import type { LocalDate } from './types';
 import { localDateToDayNumber } from './time';
@@ -11,6 +16,11 @@ import type { KcalRange } from './energy';
 export const CALIBRATION_WINDOW_DAYS = 28;
 export const MIN_VALID_DAYS = 14;
 export const MIN_WEIGH_INS = 4;
+/**
+ * Distância mínima, em dias, entre a primeira e a última pesagem da janela.
+ * Pesagens concentradas em poucos dias medem flutuação de água, não tendência.
+ */
+export const MIN_WEIGH_IN_SPAN_DAYS = 10;
 export const K_BOUNDS = { min: 0.7, max: 1.3 } as const;
 /** Densidade energética da variação de peso: ponto e faixa de incerteza. */
 export const RHO_KCAL_PER_KG = { point: 7700, min: 5500, max: 9500 } as const;
@@ -21,7 +31,12 @@ export interface CalibrationDay {
   /** Ingestão informada; só conta se `complete`. */
   intakeKcal?: number;
   complete: boolean;
-  /** Gasto da fórmula (ponto) para esse dia, quando calculável. */
+  /**
+   * Gasto da fórmula (ponto) para esse dia. Quem chama (T-108) preenche este
+   * campo sempre que o perfil permite calcular a fórmula, mesmo em dias sem
+   * ingestão ou não marcados como completos: a presença de `formulaKcal` em
+   * qualquer dia da janela é o que indica perfil completo.
+   */
   formulaKcal?: number;
   /** Peso registrado nesse dia (kg), se houver. */
   weightKg?: number;
@@ -32,24 +47,44 @@ export type DataNeed =
   | { kind: 'mark_days_complete'; pendingDates: LocalDate[] }
   | { kind: 'more_valid_days'; remaining: number }
   | { kind: 'more_weigh_ins'; remaining: number }
+  /** Há pesagens suficientes, mas cobrem menos de MIN_WEIGH_IN_SPAN_DAYS dias. */
+  | { kind: 'spread_weigh_ins'; daysRemaining: number }
   | { kind: 'complete_profile' };
 
-export interface CalibrationResult {
-  status: 'insufficient_data' | 'calibrated';
+interface CalibrationBase {
   validDays: number;
   weighIns: number;
-  /** Confiança 0–1. */
-  w: number;
-  /** Fator limitado a K_BOUNDS (1 quando não há dados). */
-  k: number;
-  /** Tendência do peso suavizado, kg/dia. */
-  weightSlopeKgPerDay?: number;
-  observedKcal?: KcalRange & { point: number };
-  /** Multiplicador final aplicado à fórmula: w·k + (1 − w). */
-  multiplier: number;
   needs: DataNeed[];
   modelVersion: 'energy-model@1';
 }
+
+export interface InsufficientCalibration extends CalibrationBase {
+  status: 'insufficient_data';
+  w: 0;
+  k: 1;
+  multiplier: 1;
+  weightSlopeKgPerDay?: undefined;
+  observedKcal?: undefined;
+}
+
+export interface CalibratedResult extends CalibrationBase {
+  status: 'calibrated';
+  /** Confiança 0–1. */
+  w: number;
+  /** Fator limitado a K_BOUNDS. */
+  k: number;
+  /** Tendência do peso (regressão sobre as pesagens brutas), kg/dia. */
+  weightSlopeKgPerDay: number;
+  /**
+   * Gasto observado. A faixa combina a incerteza de ρ (RHO_KCAL_PER_KG) com o
+   * ruído da inclinação (± t·EP, t de Student 95% para n − 2 graus de liberdade).
+   */
+  observedKcal: KcalRange & { point: number };
+  /** Multiplicador final aplicado à fórmula: w·k + (1 − w). */
+  multiplier: number;
+}
+
+export type CalibrationResult = InsufficientCalibration | CalibratedResult;
 
 /** Média móvel exponencial (só para exibição da curva; não entra na inclinação). */
 export function ewma(values: readonly number[], alpha: number = EWMA_ALPHA): number[] {
@@ -61,9 +96,14 @@ export function ewma(values: readonly number[], alpha: number = EWMA_ALPHA): num
   return out;
 }
 
-/** Inclinação por mínimos quadrados de y sobre x (x em dias). Menos de 2 x distintos → 0. */
-export function linearSlope(points: readonly { x: number; y: number }[]): number {
-  if (points.length < 2) return 0;
+interface LinearFit {
+  slope: number;
+  /** Erro padrão da inclinação: sqrt(SSR / (n − 2) / Σ(x − x̄)²); 0 se n < 3. */
+  slopeStandardError: number;
+}
+
+function linearFit(points: readonly { x: number; y: number }[]): LinearFit {
+  if (points.length < 2) return { slope: 0, slopeStandardError: 0 };
   const mx = mean(points.map((p) => p.x));
   const my = mean(points.map((p) => p.y));
   let num = 0;
@@ -72,7 +112,36 @@ export function linearSlope(points: readonly { x: number; y: number }[]): number
     num += (x - mx) * (y - my);
     den += (x - mx) ** 2;
   }
-  return den === 0 ? 0 : num / den;
+  if (den === 0) return { slope: 0, slopeStandardError: 0 };
+  const slope = num / den;
+  if (points.length < 3) return { slope, slopeStandardError: 0 };
+  let ssr = 0;
+  for (const { x, y } of points) ssr += (y - (my + slope * (x - mx))) ** 2;
+  return { slope, slopeStandardError: Math.sqrt(ssr / (points.length - 2) / den) };
+}
+
+/** Inclinação por mínimos quadrados de y sobre x (x em dias). Menos de 2 x distintos → 0. */
+export function linearSlope(points: readonly { x: number; y: number }[]): number {
+  return linearFit(points).slope;
+}
+
+/** Erro padrão da inclinação OLS a partir dos resíduos. Menos de 3 pontos ou x constante → 0. */
+export function slopeStandardError(points: readonly { x: number; y: number }[]): number {
+  return linearFit(points).slopeStandardError;
+}
+
+/** t de Student bicaudal 95% para gl = 1..30 (índice gl − 1). */
+const STUDENT_T_95 = [
+  12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
+  2.201, 2.179, 2.16, 2.145, 2.131, 2.12, 2.11, 2.101, 2.093, 2.086,
+  2.08, 2.074, 2.069, 2.064, 2.06, 2.056, 2.052, 2.048, 2.045, 2.042,
+] as const;
+/** Aproximação normal acima de 30 graus de liberdade. */
+const STUDENT_T_95_LARGE = 1.96;
+
+/** Quantil t de Student bicaudal 95% para `df` graus de liberdade (df ≥ 1). */
+export function studentT95(df: number): number {
+  return STUDENT_T_95[Math.floor(df) - 1] ?? STUDENT_T_95_LARGE;
 }
 
 const RECENT_DAYS = 7;
@@ -85,6 +154,22 @@ function mean(values: readonly number[]): number {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+/** Um item por data (o último vence), sem valores não finitos nem fórmula ≤ 0. */
+function normalize(days: readonly CalibrationDay[]): CalibrationDay[] {
+  const byDate = new Map<LocalDate, CalibrationDay>();
+  for (const d of days) {
+    const clean: CalibrationDay = { date: d.date, complete: d.complete };
+    if (d.intakeKcal !== undefined && Number.isFinite(d.intakeKcal)) clean.intakeKcal = d.intakeKcal;
+    if (d.weightKg !== undefined && Number.isFinite(d.weightKg)) clean.weightKg = d.weightKg;
+    if (d.formulaKcal !== undefined && Number.isFinite(d.formulaKcal) && d.formulaKcal > 0) {
+      clean.formulaKcal = d.formulaKcal;
+    }
+    byDate.delete(d.date);
+    byDate.set(d.date, clean);
+  }
+  return [...byDate.values()];
 }
 
 /** Dias com data em [today − (size − 1), today]. */
@@ -105,32 +190,57 @@ function hasWeight(d: CalibrationDay): d is CalibrationDay & { weightKg: number 
   return d.weightKg !== undefined;
 }
 
-/** Calibração da janela que termina em `today` (inclusive). */
+function formulaOf(d: CalibrationDay): number[] {
+  return d.formulaKcal === undefined ? [] : [d.formulaKcal];
+}
+
+/** Dias entre a primeira e a última pesagem (0 com menos de 2). */
+function weighInSpanDays(weighed: readonly CalibrationDay[]): number {
+  if (weighed.length < 2) return 0;
+  const ns = weighed.map((d) => localDateToDayNumber(d.date));
+  return Math.max(...ns) - Math.min(...ns);
+}
+
+/**
+ * Calibração da janela que termina em `today` (inclusive). O perfil é
+ * considerado completo quando algum dia da janela tem `formulaKcal`.
+ */
 export function calibrate(days: readonly CalibrationDay[], today: LocalDate): CalibrationResult {
-  const window = inLastDays(days, today, CALIBRATION_WINDOW_DAYS);
+  const window = inLastDays(normalize(days), today, CALIBRATION_WINDOW_DAYS);
   const valid = window.filter(isValid);
   const weighed = window.filter(hasWeight);
-  const formulas = valid.flatMap((d) => (d.formulaKcal === undefined ? [] : [d.formulaKcal]));
+  const windowFormulas = window.flatMap(formulaOf);
+  const validFormulas = valid.flatMap(formulaOf);
+  const formulas = validFormulas.length > 0 ? validFormulas : windowFormulas;
   const base = {
     validDays: valid.length,
     weighIns: weighed.length,
-    needs: dataNeeds(days, today, formulas.length > 0),
+    needs: dataNeeds(days, today, windowFormulas.length > 0),
     modelVersion: MODEL_VERSION,
   };
 
-  if (valid.length < MIN_VALID_DAYS || weighed.length < MIN_WEIGH_INS || formulas.length === 0) {
+  if (
+    valid.length < MIN_VALID_DAYS ||
+    weighed.length < MIN_WEIGH_INS ||
+    weighInSpanDays(weighed) < MIN_WEIGH_IN_SPAN_DAYS ||
+    formulas.length === 0
+  ) {
     return { ...base, status: 'insufficient_data', w: 0, k: 1, multiplier: 1 };
   }
 
-  const slope = linearSlope(weighed.map((d) => ({ x: localDateToDayNumber(d.date), y: d.weightKg })));
+  const points = weighed.map((d) => ({ x: localDateToDayNumber(d.date), y: d.weightKg }));
+  const { slope, slopeStandardError: se } = linearFit(points);
+  const slopeMargin = studentT95(points.length - 2) * se;
   const intake = mean(valid.map((d) => d.intakeKcal));
-  const observedAt = (rho: number) => intake - slope * rho;
-  const atMin = observedAt(RHO_KCAL_PER_KG.min);
-  const atMax = observedAt(RHO_KCAL_PER_KG.max);
+  const observedAt = (s: number, rho: number) => intake - s * rho;
+  // O observado é bilinear em (inclinação, ρ): os extremos estão nos cantos.
+  const corners = [slope - slopeMargin, slope + slopeMargin].flatMap((s) =>
+    [RHO_KCAL_PER_KG.min, RHO_KCAL_PER_KG.max].map((rho) => observedAt(s, rho)),
+  );
   const observedKcal = {
-    point: observedAt(RHO_KCAL_PER_KG.point),
-    min: Math.min(atMin, atMax),
-    max: Math.max(atMin, atMax),
+    point: observedAt(slope, RHO_KCAL_PER_KG.point),
+    min: Math.min(...corners),
+    max: Math.max(...corners),
   };
 
   const k = clamp(observedKcal.point / mean(formulas), K_BOUNDS.min, K_BOUNDS.max);
@@ -149,12 +259,16 @@ export function calibrate(days: readonly CalibrationDay[], today: LocalDate): Ca
   };
 }
 
-/** Próximos dados úteis a coletar, em ordem de impacto, em linguagem neutra na UI. */
+/**
+ * Próximos dados úteis a coletar, em ordem de impacto, em linguagem neutra na UI.
+ * Aplica a mesma normalização de `calibrate` (um item por data, último vence).
+ */
 export function dataNeeds(days: readonly CalibrationDay[], today: LocalDate, profileComplete: boolean): DataNeed[] {
+  const clean = normalize(days);
   const needs: DataNeed[] = [];
   if (!profileComplete) needs.push({ kind: 'complete_profile' });
 
-  const recent = inLastDays(days, today, RECENT_DAYS);
+  const recent = inLastDays(clean, today, RECENT_DAYS);
   const missingThisWeek = WEIGH_INS_PER_WEEK - recent.filter(hasWeight).length;
   if (missingThisWeek > 0) needs.push({ kind: 'weigh_in', missingThisWeek });
 
@@ -164,11 +278,17 @@ export function dataNeeds(days: readonly CalibrationDay[], today: LocalDate, pro
     .sort();
   if (pendingDates.length > 0) needs.push({ kind: 'mark_days_complete', pendingDates });
 
-  const window = inLastDays(days, today, CALIBRATION_WINDOW_DAYS);
+  const window = inLastDays(clean, today, CALIBRATION_WINDOW_DAYS);
   const missingDays = MIN_VALID_DAYS - window.filter(isValid).length;
   if (missingDays > 0) needs.push({ kind: 'more_valid_days', remaining: missingDays });
-  const missingWeighIns = MIN_WEIGH_INS - window.filter(hasWeight).length;
-  if (missingWeighIns > 0) needs.push({ kind: 'more_weigh_ins', remaining: missingWeighIns });
+  const weighed = window.filter(hasWeight);
+  const missingWeighIns = MIN_WEIGH_INS - weighed.length;
+  if (missingWeighIns > 0) {
+    needs.push({ kind: 'more_weigh_ins', remaining: missingWeighIns });
+  } else {
+    const missingSpan = MIN_WEIGH_IN_SPAN_DAYS - weighInSpanDays(weighed);
+    if (missingSpan > 0) needs.push({ kind: 'spread_weigh_ins', daysRemaining: missingSpan });
+  }
 
   return needs;
 }
