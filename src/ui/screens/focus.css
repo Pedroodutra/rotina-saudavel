@@ -1,0 +1,36 @@
+/* Tela de Foco (T-111). Reaproveita os tokens de styles.css e as classes de health.css. */
+.focus__block { margin: 8px 0 24px; }
+.focus__list, .focus__summary, .focus__sessions { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+
+.focus__timer { border-left: 4px solid var(--cor-primaria); }
+.focus__timer .section-title { margin-top: 0; }
+.focus__activity { margin: 0; font-size: 1.125rem; font-weight: 600; }
+.focus__elapsed { margin: 4px 0; font-size: 2.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.focus__summary li {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px;
+  padding: 12px; border-radius: var(--raio); background: var(--cor-superficie); border: 1px solid var(--cor-borda);
+}
+.focus__summary-name { font-weight: 600; }
+.focus__summary-total { font-variant-numeric: tabular-nums; }
+
+.focus__subtitle { font-size: 1.0625rem; margin: 20px 0 8px; }
+.focus__session { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--cor-borda); }
+.focus__session-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* Erro ao lado do campo (mesmo padrão da Alimentação). */
+.field__error { margin: 0; padding-left: 8px; font-weight: 600; color: var(--cor-texto); border-left: 4px solid #c62828; }
+
+/* Diálogo de sessão vencida. */
+.focus-recovery__backdrop {
+  position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgb(0 0 0 / 45%);
+}
+.focus-recovery {
+  width: 100%; max-width: 30rem; max-height: calc(100dvh - 40px); overflow-y: auto; padding: 20px;
+  border-radius: var(--raio); background: var(--cor-fundo); border: 1px solid var(--cor-borda);
+}
+.focus-recovery h2 { margin-top: 0; }
+.focus-recovery__options { display: grid; gap: 12px; }
+.focus-recovery__options > .btn, .focus-recovery__manual .btn { width: 100%; }
+.focus-recovery__manual { display: grid; gap: 8px; padding: 12px; border-radius: var(--raio); border: 1px solid var(--cor-borda); }
