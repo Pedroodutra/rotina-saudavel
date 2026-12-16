@@ -17,7 +17,9 @@
     "typecheck": "tsc --noEmit",
     "check:bundle": "node scripts/check-bundle.mjs",
     "icons": "node scripts/generate-icons.mjs",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "ci": "node scripts/ci.mjs",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "dependencies": {
     "date-fns": "^4.4.0",

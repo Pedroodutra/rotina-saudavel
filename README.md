@@ -38,8 +38,18 @@ não for possível, aponte para um Chromium já instalado com
 - `src/pwa/` — registro do service worker (Workbox via `vite-plugin-pwa`), atualização só quando a pessoa toca em "Atualizar".
 - Fronteiras checadas pelo ESLint: o domínio não importa dados/UI; dados não importam UI.
 
-O CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes, build, orçamento de bundle
-e o e2e offline em cada push e pull request.
+### CI local (custo zero)
+
+A CI roda no seu computador, sem GitHub Actions:
+
+- `npm run ci` — lint, typecheck, testes, build, orçamento de bundle e e2e offline.
+- `npm run ci -- --fast` — só lint, typecheck e testes.
+- Um gancho `pre-push` (em `.githooks/`, ativado sozinho pelo `npm install`) roda a versão rápida
+  antes de cada `git push`. Para pular uma vez: `git push --no-verify`.
+- O e2e precisa do Chromium do Playwright uma vez: `npx playwright install chromium`.
+
+O workflow `.github/workflows/ci.yml` continua no repositório, mas só roda se você mandar
+(Actions → CI → Run workflow), então não consome minutos.
 
 ## Deploy grátis (repositório privado)
 

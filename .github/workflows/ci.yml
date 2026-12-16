@@ -1,9 +1,9 @@
 name: CI
 
+# Desligado por padrão (custo zero): a CI roda localmente com `npm run ci`.
+# Para rodar aqui sob demanda: Actions → CI → Run workflow.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
