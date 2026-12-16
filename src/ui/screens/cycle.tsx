@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import {
   CYCLE_NOTES_MAX_LENGTH,
   CYCLE_SYMPTOMS,
@@ -30,6 +30,18 @@ const TYPE_LABELS: Record<CycleEntryType, string> = {
   bleeding_start: 'Início do sangramento',
   daily_log: 'Registro do dia',
 };
+
+/** Rótulo do tipo dentro de uma frase ("Editar início do sangramento de …"). */
+const TYPE_PHRASES: Record<CycleEntryType, string> = {
+  bleeding_start: 'início do sangramento',
+  daily_log: 'registro do dia',
+};
+
+/** Por quanto tempo o botão "Desfazer" fica na tela depois de remover. */
+const UNDO_MS = 10_000;
+
+/** Para onde levar o foco depois da próxima renderização sem ação em andamento. */
+type FocusTarget = { kind: 'form' } | { kind: 'list' } | { kind: 'entry'; id: string };
 
 interface Form {
   id?: string;
@@ -68,6 +80,7 @@ function validate(form: Form): FormErrors {
   const errors: FormErrors = {};
   if (form.date.trim() === '') errors.date = 'Informe a data do registro.';
   else if (!isLocalDate(form.date)) errors.date = 'Data inválida: use uma data real.';
+  else if (form.date > today()) errors.date = 'A data não pode ser depois de hoje.';
   if (form.notes.length > CYCLE_NOTES_MAX_LENGTH) {
     errors.notes = `Observação longa demais: no máximo ${CYCLE_NOTES_MAX_LENGTH} caracteres (agora ${form.notes.length}).`;
   }
@@ -80,6 +93,41 @@ function formatDate(date: LocalDate): string {
   return `${d}/${m}/${y}`;
 }
 
+/**
+ * Descrição única de cada registro para os botões: tipo + data e, se ainda repetir
+ * no mesmo dia, a posição ("registro do dia de 16/12/2026 (2º)").
+ */
+function entryDescriptions(entries: CycleEntry[]): Map<string, string> {
+  const base = (e: CycleEntry) => `${TYPE_PHRASES[e.entryType]} de ${formatDate(e.occurredOn)}`;
+  const totals = new Map<string, number>();
+  for (const e of entries) totals.set(base(e), (totals.get(base(e)) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  const out = new Map<string, string>();
+  for (const e of entries) {
+    const b = base(e);
+    if ((totals.get(b) ?? 0) > 1) {
+      const n = (seen.get(b) ?? 0) + 1;
+      seen.set(b, n);
+      out.set(e.id, `${b} (${n}º)`);
+    } else {
+      out.set(e.id, b);
+    }
+  }
+  return out;
+}
+
+function payloadOf(entry: CycleEntry): Omit<CycleEntry, 'id' | 'createdAtUtc'> & { id: string } {
+  const payload: Omit<CycleEntry, 'id' | 'createdAtUtc'> & { id: string } = {
+    id: entry.id,
+    entryType: entry.entryType,
+    occurredOn: entry.occurredOn,
+    symptoms: [...entry.symptoms],
+  };
+  if (entry.energyLevel !== undefined) payload.energyLevel = entry.energyLevel;
+  if (entry.notes !== undefined) payload.notes = entry.notes;
+  return payload;
+}
+
 /** Ciclo (H12): registro descritivo cifrado; nada de previsão nem recomendação. */
 export function CycleScreen({ data }: ScreenProps) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
@@ -90,6 +138,45 @@ export function CycleScreen({ data }: ScreenProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const [removed, setRemoved] = useState<CycleEntry | null>(null);
+  const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
+  const formTitleRef = useRef<HTMLHeadingElement>(null);
+  const listTitleRef = useRef<HTMLHeadingElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearUndo = useCallback(() => {
+    if (undoTimer.current !== null) clearTimeout(undoTimer.current);
+    undoTimer.current = null;
+    setRemoved(null);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (undoTimer.current !== null) clearTimeout(undoTimer.current);
+    },
+    [],
+  );
+
+  // Move o foco só depois de renderizar e com os botões já habilitados.
+  useEffect(() => {
+    if (!focusTarget || busy) return;
+    let el: HTMLElement | null;
+    if (focusTarget.kind === 'form') el = formTitleRef.current;
+    else if (focusTarget.kind === 'list') el = listTitleRef.current;
+    else {
+      el =
+        listRef.current?.querySelector<HTMLElement>(`[data-edit-id="${CSS.escape(focusTarget.id)}"]`) ??
+        listTitleRef.current;
+    }
+    setFocusTarget(null);
+    if (!el) return;
+    el.focus();
+    // happy-dom/jsdom podem não ter scrollIntoView.
+    if (focusTarget.kind === 'form' && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+  }, [focusTarget, busy, entries]);
 
   const reload = useCallback(async () => {
     setEntries(await data.cycle.list());
@@ -178,6 +265,8 @@ export function CycleScreen({ data }: ScreenProps) {
 
     setBusy(true);
     setActionError(null);
+    const editedId = form.id;
+    let saved: CycleEntry;
     try {
       // Mantém a ordem da lista fechada, seja qual for a ordem dos cliques.
       const symptoms = CYCLE_SYMPTOMS.filter((s) => form.symptoms.includes(s));
@@ -189,27 +278,94 @@ export function CycleScreen({ data }: ScreenProps) {
       if (form.id !== undefined) entry.id = form.id;
       if (form.energy !== '') entry.energyLevel = Number(form.energy) as EnergyLevel;
       if (form.notes !== '') entry.notes = form.notes;
-      await data.cycle.save(entry, new Date().toISOString());
-      resetForm();
-      setStatus(editing ? 'Alterações salvas.' : 'Registro salvo.');
-      await reload();
+      saved = await data.cycle.save(entry, new Date().toISOString());
     } catch (err) {
       setActionError(err instanceof Error && err.message ? err.message : 'Não foi possível salvar o registro. Tente de novo.');
+      setBusy(false);
+      return;
+    }
+    resetForm();
+    setStatus('Registro salvo.');
+    // Ao salvar uma edição, o foco volta ao item editado.
+    if (editedId !== undefined) setFocusTarget({ kind: 'entry', id: saved.id });
+    try {
+      await reload();
+    } catch {
+      setActionError('Registro salvo, mas não foi possível atualizar a lista.');
     } finally {
       setBusy(false);
     }
   }
 
   async function remove(entry: CycleEntry): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    setActionError(null);
+    // O foco vai para o próximo item (ou o anterior); sem nenhum, para o título "Registros".
+    const list = entries ?? [];
+    const index = list.findIndex((e) => e.id === entry.id);
+    const neighbor = list[index + 1] ?? list[index - 1];
+    try {
+      await data.cycle.remove(entry.id);
+    } catch {
+      setActionError('Não foi possível remover o registro. Tente de novo.');
+      setBusy(false);
+      return;
+    }
+    if (form.id === entry.id) resetForm();
+    setStatus('Registro removido.');
+    if (undoTimer.current !== null) clearTimeout(undoTimer.current);
+    setRemoved(entry);
+    undoTimer.current = setTimeout(() => {
+      undoTimer.current = null;
+      setRemoved(null);
+    }, UNDO_MS);
+    setFocusTarget(neighbor ? { kind: 'entry', id: neighbor.id } : { kind: 'list' });
+    try {
+      await reload();
+    } catch {
+      setActionError('Registro removido, mas não foi possível atualizar a lista.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Regrava o registro removido com a mesma data de criação (o repositório usa `nowUtc`
+   * como createdAtUtc de registro novo) e, se o repositório aceitar, com o mesmo id.
+   * Hoje `save` com id recusa registro inexistente; nesse caso regrava com id novo.
+   */
+  async function restoreEntry(entry: CycleEntry): Promise<void> {
+    try {
+      await data.cycle.save(payloadOf(entry), entry.createdAtUtc);
+    } catch (err) {
+      if (!(err instanceof Error && /inexistente/i.test(err.message))) throw err;
+      const { id: _id, ...withoutId } = payloadOf(entry);
+      await data.cycle.save(withoutId, entry.createdAtUtc);
+    }
+  }
+
+  async function undoRemove(): Promise<void> {
+    if (busy || !removed) return;
+    const entry = removed;
     setBusy(true);
     setActionError(null);
     try {
-      await data.cycle.remove(entry.id);
-      if (form.id === entry.id) resetForm();
-      setStatus('Registro removido.');
+      await restoreEntry(entry);
+    } catch (err) {
+      setActionError(
+        err instanceof Error && err.message ? err.message : 'Não foi possível desfazer a remoção. Tente de novo.',
+      );
+      setBusy(false);
+      return;
+    }
+    clearUndo();
+    setStatus('Registro restaurado.');
+    setFocusTarget({ kind: 'entry', id: entry.id });
+    try {
       await reload();
     } catch {
-      setActionError('Não foi possível remover o registro. Tente de novo.');
+      setActionError('Registro restaurado, mas não foi possível atualizar a lista.');
     } finally {
       setBusy(false);
     }
@@ -218,11 +374,13 @@ export function CycleScreen({ data }: ScreenProps) {
   function startEdit(entry: CycleEntry): void {
     setForm(formFromEntry(entry));
     setErrors({});
-    setStatus('');
+    setStatus('Registro carregado para edição.');
     setActionError(null);
+    setFocusTarget({ kind: 'form' });
   }
 
   const formTitle = editing ? 'Editar registro' : 'Novo registro';
+  const descriptions = entryDescriptions(entries ?? []);
 
   return (
     <section aria-labelledby="ciclo-titulo">
@@ -235,6 +393,13 @@ export function CycleScreen({ data }: ScreenProps) {
       <p role="status" class="muted">
         {status}
       </p>
+      {removed && (
+        <div class="form__actions">
+          <button type="button" class="btn" disabled={busy} onClick={undoRemove}>
+            Desfazer
+          </button>
+        </div>
+      )}
       {actionError && (
         <p role="alert" class="notice">
           {actionError}
@@ -242,7 +407,7 @@ export function CycleScreen({ data }: ScreenProps) {
       )}
 
       <section aria-labelledby="ciclo-form-titulo">
-        <h2 id="ciclo-form-titulo" class="section-title">
+        <h2 id="ciclo-form-titulo" class="section-title" tabIndex={-1} ref={formTitleRef}>
           {formTitle}
         </h2>
         <form class="form" onSubmit={save} noValidate>
@@ -340,7 +505,7 @@ export function CycleScreen({ data }: ScreenProps) {
       </section>
 
       <section aria-labelledby="ciclo-lista-titulo">
-        <h2 id="ciclo-lista-titulo" class="section-title">
+        <h2 id="ciclo-lista-titulo" class="section-title" tabIndex={-1} ref={listTitleRef}>
           Registros
         </h2>
         {loadError && (
@@ -350,9 +515,10 @@ export function CycleScreen({ data }: ScreenProps) {
         )}
         {entries && entries.length === 0 && <p class="empty">Nenhum registro ainda.</p>}
         {entries && entries.length > 0 && (
-          <ul class="timeline">
+          <ul class="timeline" ref={listRef}>
             {entries.map((entry) => {
               const when = formatDate(entry.occurredOn);
+              const description = descriptions.get(entry.id) ?? `registro de ${when}`;
               return (
                 <li key={entry.id} class="card">
                   <div class="card__head">
@@ -369,7 +535,8 @@ export function CycleScreen({ data }: ScreenProps) {
                       type="button"
                       class="btn"
                       disabled={busy}
-                      aria-label={`Editar registro de ${when}`}
+                      data-edit-id={entry.id}
+                      aria-label={`Editar ${description}`}
                       onClick={() => startEdit(entry)}
                     >
                       Editar
@@ -378,7 +545,7 @@ export function CycleScreen({ data }: ScreenProps) {
                       type="button"
                       class="btn"
                       disabled={busy}
-                      aria-label={`Remover registro de ${when}`}
+                      aria-label={`Remover ${description}`}
                       onClick={() => remove(entry)}
                     >
                       Remover
