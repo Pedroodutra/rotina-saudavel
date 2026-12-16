@@ -19,6 +19,11 @@ import { weekDates } from '../../domain/week';
 import { XP_RULES_VERSION, focusEligibleSeconds, focusRewardKey, focusXpDelta } from '../../domain/xp';
 import type { XpRepository } from './xp-repo';
 
+/** Chave do award de recomposição lançado ao excluir a sessão `deletedId`. */
+export function focusRecalcKey(deletedId: string): string {
+  return `focus:recalc:${deletedId}`;
+}
+
 /**
  * Entrada de `savePlan`: sem `id` cria (revisão 1); com `id` existente edita (revisão + 1).
  * `archivedAt` e `createdAtUtc` não fazem parte da entrada: na edição valem sempre os
@@ -147,7 +152,13 @@ export class FocusRepository {
 
   /**
    * Apaga a sessão em qualquer estado (apagar a ativa/pausada libera o cronômetro)
-   * e, se ela tinha award, lança o estorno na mesma transação.
+   * e recompõe o XP do plano no dia (H13), tudo na mesma transação:
+   * 1. estorna só o award da sessão excluída (se houver) e apaga a sessão;
+   * 2. calcula o líquido devido T sobre as sessões concluídas restantes do plano
+   *    no dia e o líquido lançado N;
+   * 3. T > N ⇒ award `focus:recalc:<id>` de T − N;
+   * 4. T < N ⇒ estorna todos os awards ainda vivos do plano no dia e, se T > 0,
+   *    lança `focus:recalc:<id>` de T.
    */
   async deleteSession(sessionId: string, nowUtc: IsoUtc): Promise<void> {
     const { db } = this;
@@ -158,9 +169,9 @@ export class FocusRepository {
       const award = await db.xpLedger.where('awardKey').equals(rewardKey).first();
       if (award?.sourceRef === sessionId) await this.xp.reverse(rewardKey, nowUtc);
       await db.focusSessions.delete(sessionId);
+      await this.recalcDay(session.planId, session.localDate, sessionId, nowUtc);
     });
   }
-
   /** Sessões cujo dia local está em `[from, to]` (inclusive). */
   async sessionsBetween(from: LocalDate, to: LocalDate): Promise<FocusSession[]> {
     const records = await this.db.focusSessions.where('localDate').between(from, to, true, true).toArray();
@@ -206,20 +217,58 @@ export class FocusRepository {
     });
   }
 
+  /** XP devido do plano no dia: `min(12, floor(Σ elegíveis / 300))` das concluídas. */
+  private async dueFor(planId: string, localDate: LocalDate): Promise<number> {
+    const sameDay = await this.db.focusSessions
+      .where('localDate')
+      .equals(localDate)
+      .filter((s) => s.planId === planId && s.status === 'completed')
+      .toArray();
+    const eligible = sameDay.map((s) => focusEligibleSeconds(s.validSeconds ?? 0, s.targetDurationSecondsSnapshot));
+    return focusXpDelta(eligible, 0);
+  }
+
+  /** Passos 2–4 de `deleteSession`; chamado dentro da transação dela. */
+  private async recalcDay(planId: string, localDate: LocalDate, deletedId: string, nowUtc: IsoUtc): Promise<void> {
+    const due = await this.dueFor(planId, localDate);
+    const net = await this.xp.netFor('focus', planId, localDate);
+    if (due === net) return;
+    let amount = due - net;
+    if (due < net) {
+      const entries = await this.db.xpLedger
+        .where('[module+activityRefId+localDate]')
+        .equals(['focus', planId, localDate])
+        .toArray();
+      const reversed = new Set(entries.filter((e) => e.entryType === 'reversal').map((e) => e.reversesId));
+      for (const e of entries) {
+        if (e.entryType === 'award' && !reversed.has(e.id)) await this.xp.reverse(e.rewardKey, nowUtc);
+      }
+      amount = due;
+    }
+    if (amount <= 0) return;
+    await this.xp.award(
+      {
+        rewardKey: focusRecalcKey(deletedId),
+        module: 'focus',
+        activityRefId: planId,
+        sourceRef: deletedId,
+        localDate,
+        xpAmount: amount,
+        ruleId: XP_RULES_VERSION,
+      },
+      nowUtc,
+    );
+  }
+
   /**
    * Teto diário por atividade: `focusXpDelta` sobre as sessões concluídas do
    * plano no dia (cada uma limitada à própria duração-alvo) − líquido já lançado.
    * Chamado dentro da transação de `transition`.
    */
   private async awardFor(session: FocusSession, nowUtc: IsoUtc): Promise<void> {
-    const sameDay = await this.db.focusSessions
-      .where('localDate')
-      .equals(session.localDate)
-      .filter((s) => s.planId === session.planId && s.status === 'completed')
-      .toArray();
-    const eligible = sameDay.map((s) => focusEligibleSeconds(s.validSeconds ?? 0, s.targetDurationSecondsSnapshot));
+    const due = await this.dueFor(session.planId, session.localDate);
     const net = await this.xp.netFor('focus', session.planId, session.localDate);
-    const delta = focusXpDelta(eligible, net);
+    const delta = Math.max(0, due - net);
     if (delta === 0) return;
     await this.xp.award(
       {
