@@ -1,7 +1,8 @@
 import type { Table } from 'dexie';
 import type { IsoUtc } from '../domain/types';
 import type { WorkoutSession } from '../domain/training/types';
-import type { XpEntry } from '../domain/xp';
+import { deviceTimeZone, utcToLocalDate } from '../domain/time';
+import { TRAINING_COMPLETED_XP, XP_RULES_VERSION, buildAward, trainingRewardKey, type XpEntry } from '../domain/xp';
 
 /**
  * XP retroativo (H13): cada `workoutSession` com `status = 'completed'` sem award
@@ -12,13 +13,39 @@ import type { XpEntry } from '../domain/xp';
  * Devolve quantos awards foram criados.
  *
  * Recebe as tabelas (e não o banco) porque no `upgrade` só existe `tx.table(...)`.
+ * Só operações do IndexedDB e código síncrono aqui: nada de WebCrypto (encerraria a transação).
+ * A data local usa o fuso do aparelho (o perfil não está entre as tabelas recebidas).
  */
 export async function backfillTrainingXp(
-  _workoutSessions: Table<WorkoutSession, string>,
-  _xpLedger: Table<XpEntry, string>,
-  _nowUtc: IsoUtc,
+  workoutSessions: Table<WorkoutSession, string>,
+  xpLedger: Table<XpEntry, string>,
+  nowUtc: IsoUtc,
 ): Promise<number> {
-  // SCAFFOLD: substituir em T-105. Fica como no-op (e não `throw`) para não
-  // quebrar a migração de quem abrir um build intermediário.
-  return 0;
+  const completed = await workoutSessions.where('status').equals('completed').toArray();
+  const timeZoneId = deviceTimeZone();
+  const seen = new Set<string>();
+  const awards: XpEntry[] = [];
+  for (const session of completed) {
+    const rewardKey = trainingRewardKey(session.occurrenceKey);
+    if (seen.has(rewardKey)) continue;
+    seen.add(rewardKey);
+    if ((await xpLedger.where('awardKey').equals(rewardKey).count()) > 0) continue;
+    const award = buildAward(
+      {
+        id: crypto.randomUUID(),
+        rewardKey,
+        module: 'training',
+        activityRefId: session.planId,
+        sourceRef: session.id,
+        localDate: utcToLocalDate(session.endedAtUtc ?? session.startedAtUtc, timeZoneId),
+        xpAmount: TRAINING_COMPLETED_XP,
+        ruleId: XP_RULES_VERSION,
+        createdAtUtc: nowUtc,
+      },
+      [],
+    );
+    if (award) awards.push(award);
+  }
+  if (awards.length > 0) await xpLedger.bulkAdd(awards);
+  return awards.length;
 }
