@@ -19,8 +19,14 @@ import { weekDates } from '../../domain/week';
 import { XP_RULES_VERSION, focusEligibleSeconds, focusRewardKey, focusXpDelta } from '../../domain/xp';
 import type { XpRepository } from './xp-repo';
 
-/** Entrada de `savePlan`: sem `id` cria (revisão 1); com `id` existente edita (revisão + 1). */
-export type FocusPlanInput = Omit<FocusPlan, 'id' | 'revision' | 'createdAtUtc' | 'updatedAtUtc'> & { id?: string };
+/**
+ * Entrada de `savePlan`: sem `id` cria (revisão 1); com `id` existente edita (revisão + 1).
+ * `archivedAt` e `createdAtUtc` não fazem parte da entrada: na edição valem sempre os
+ * do plano gravado (arquivar é só por `archivePlan`).
+ */
+export type FocusPlanInput = Omit<FocusPlan, 'id' | 'revision' | 'createdAtUtc' | 'updatedAtUtc' | 'archivedAt'> & {
+  id?: string;
+};
 
 function isOpenStatus(status: FocusSession['status']): boolean {
   return status === 'active' || status === 'paused';
@@ -61,7 +67,9 @@ export class FocusRepository {
 
   async savePlan(plan: FocusPlanInput, nowUtc: IsoUtc): Promise<FocusPlan> {
     const { db } = this;
-    const { id, ...fields } = plan;
+    // Campos fora do contrato que cheguem por cast/JS são descartados.
+    const { id, archivedAt: _archivedAt, createdAtUtc: _createdAtUtc, ...fields } = plan as FocusPlanInput &
+      Partial<Pick<FocusPlan, 'archivedAt' | 'createdAtUtc'>>;
     const newId = crypto.randomUUID();
     return db.transaction('rw', db.focusPlans, async () => {
       let next: FocusPlan;
@@ -73,6 +81,9 @@ export class FocusRepository {
         // A meta semanal omitida na edição deixa de valer; o arquivamento é preservado.
         const { weeklyTargetSeconds: _meta, ...base } = existing;
         next = reviseFocusPlan(base, { ...fields, name: fields.name.trim() }, nowUtc);
+        if (existing.archivedAt === undefined) delete next.archivedAt;
+        else next.archivedAt = existing.archivedAt;
+        next.createdAtUtc = existing.createdAtUtc;
       }
       assertValid(next);
       await db.focusPlans.put(next);
@@ -134,7 +145,10 @@ export class FocusRepository {
     return this.transition(sessionId, (s) => discardFocusSession(s, nowUtc), nowUtc);
   }
 
-  /** Apaga a sessão concluída e estorna o XP dela, numa transação. */
+  /**
+   * Apaga a sessão em qualquer estado (apagar a ativa/pausada libera o cronômetro)
+   * e, se ela tinha award, lança o estorno na mesma transação.
+   */
   async deleteSession(sessionId: string, nowUtc: IsoUtc): Promise<void> {
     const { db } = this;
     await db.transaction('rw', db.focusSessions, db.xpLedger, async () => {
@@ -153,14 +167,19 @@ export class FocusRepository {
     return records.map(toSession);
   }
 
-  /** Total válido da semana (segunda a domingo) de `weekOf`, por plano não arquivado. */
+  /**
+   * Total válido da semana (segunda a domingo) de `weekOf`, por plano não arquivado
+   * e também por plano arquivado que tenha sessão concluída na semana (arquivar não
+   * apaga o histórico, H11).
+   */
   async weekSummary(weekOf: LocalDate): Promise<FocusWeekSummary[]> {
     const { db } = this;
     const week = weekDates(weekOf);
     const [first, last] = [week[0], week[week.length - 1]];
     return db.transaction('r', db.focusPlans, db.focusSessions, async () => {
-      const plans = await this.listPlans();
       const sessions = first && last ? await this.sessionsBetween(first, last) : [];
+      const withSessions = new Set(sessions.filter((s) => s.status === 'completed').map((s) => s.planId));
+      const plans = (await this.listPlans(true)).filter((p) => p.archivedAt === undefined || withSessions.has(p.id));
       return weeklyFocusSummary(plans, sessions, weekOf);
     });
   }
