@@ -1,0 +1,3 @@
+#!/bin/sh
+# Antes de cada push: lint, typecheck e testes. Para pular uma vez: git push --no-verify
+exec npm run ci -- --fast

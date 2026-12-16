@@ -1,0 +1,28 @@
+/* Ajustes (T-013). Reaproveita .btn, .card, .notice e as variáveis de styles.css. */
+.settings h2 { font-size: 1.25rem; margin: 0 0 8px; }
+.settings h3 { font-size: 1.0625rem; margin: 0 0 4px; }
+.settings__section { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--cor-borda); display: grid; gap: 8px; }
+.settings__section > .btn { justify-self: start; }
+.settings__hint { font-size: 0.9375rem; }
+.settings__check { display: flex; align-items: center; gap: 12px; min-height: 44px; font-weight: 600; }
+.settings__check input { width: 24px; height: 24px; min-height: 24px; margin: 0; accent-color: var(--cor-primaria); }
+.settings__warning { border-color: var(--cor-primaria); background: var(--cor-primaria-suave); font-weight: 600; }
+.settings__status:empty { display: none; }
+.settings__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.settings__link { display: inline-flex; align-items: center; text-decoration: none; color: inherit; }
+.settings__form { display: grid; gap: 12px; padding: 14px 16px; border-radius: var(--raio); background: var(--cor-superficie); border: 1px solid var(--cor-borda); }
+.settings__form .btn { justify-self: start; }
+.settings__field { display: grid; gap: 4px; }
+.settings__field label { font-weight: 600; }
+.settings__field input { padding: 8px 12px; border-radius: var(--raio); border: 1px solid var(--cor-borda); background: var(--cor-fundo); width: 100%; }
+.settings__field input[type='file'] { padding: 8px; }
+.settings__error { color: #a4262c; font-weight: 600; margin: 0; } /* 6,9:1 sobre branco */
+.settings__delete { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn--danger { background: #a4262c; border-color: #a4262c; color: #ffffff; }
+.settings-confirm { padding: 14px 16px; border-radius: var(--raio); border: 2px solid #a4262c; background: var(--cor-fundo); }
+.settings-confirm__title { font-weight: 700; margin-bottom: 4px; }
+@media (prefers-color-scheme: dark) {
+  .settings__error { color: #ff9b9b; }
+  .btn--danger { background: #ff9b9b; border-color: #ff9b9b; color: #1a0a0a; }
+  .settings-confirm { border-color: #ff9b9b; }
+}

@@ -1,0 +1,25 @@
+/* Estilos das telas de Água e Remédios. Reaproveita as variáveis de styles.css. */
+.field { display: grid; gap: 4px; }
+.field label, .field legend { font-weight: 600; }
+.field input, .field select {
+  width: 100%; padding: 8px 12px; border-radius: var(--raio);
+  border: 1px solid var(--cor-borda); background: var(--cor-fundo);
+}
+.field__hint { margin: 0; font-size: 0.875rem; color: var(--cor-texto-suave); }
+
+.form { display: grid; gap: 16px; padding: 16px; margin: 16px 0; border-radius: var(--raio); background: var(--cor-superficie); border: 1px solid var(--cor-borda); }
+.form__row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.form__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.weekdays { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.weekdays__options { display: flex; flex-wrap: wrap; gap: 8px; }
+.weekdays__option {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px;
+  border: 1px solid var(--cor-borda); border-radius: 999px; background: var(--cor-fundo);
+}
+.weekdays__option input { min-height: auto; }
+
+.water__count { font-weight: 600; color: var(--cor-primaria); margin: 0; }
+.water__quick { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.section-title { font-size: 1.25rem; margin: 24px 0 8px; }
+.error-list { margin: 0; padding-left: 1.25rem; }
