@@ -1,24 +1,56 @@
-import { USER_DATA_TABLES, type RotinaDB, type UserDataTable } from './db';
-import type { ModuleType } from '../domain/types';
+import { USER_DATA_TABLES, type ProfileRecord, type RotinaDB, type UserDataTable } from './db';
+import type { DataModule, ModuleType } from '../domain/types';
+import type { ConsentScope } from '../domain/consent';
+import type { XpEntry } from '../domain/xp';
 
-/** Tabelas de cada módulo, filhos antes dos pais. A recorrência é tratada à parte. */
-const MODULE_TABLES: Record<ModuleType, readonly UserDataTable[]> = {
-  water: ['waterLogs', 'waterSettings'],
-  medication: ['medicationLogs', 'medicationPlans'],
-  training: ['restTimers', 'setLogs', 'workoutSessions', 'trainingQueue', 'trainingPlans', 'exercises'],
+const PROFILE_ID: ProfileRecord['id'] = 'singleton';
+
+/** O que cada módulo apaga além das próprias tabelas (D11). */
+interface ModulePlan {
+  /** Tabelas limpas por inteiro, filhos antes dos pais. */
+  tables: readonly UserDataTable[];
+  /** Recorrências do módulo (só os do corte 1 têm). */
+  recurrence?: ModuleType;
+  /** XP do próprio módulo no ledger. */
+  xpModule?: XpEntry['module'];
+  /** Consentimentos do escopo (vigentes e revogados) e flag do perfil desligado. */
+  consent?: { scope: ConsentScope; flag: 'cycleEnabled' | 'energyEnabled' };
+}
+
+const MODULES: Record<DataModule, ModulePlan> = {
+  water: { tables: ['waterLogs', 'waterSettings'], recurrence: 'water' },
+  medication: { tables: ['medicationLogs', 'medicationPlans'], recurrence: 'medication' },
+  training: {
+    tables: ['restTimers', 'setLogs', 'workoutSessions', 'trainingQueue', 'trainingPlans', 'exercises'],
+    recurrence: 'training',
+    xpModule: 'training',
+  },
+  nutrition: { tables: ['mealItems', 'mealRecords', 'mealTemplates', 'foods', 'dietGoals', 'nutritionDays'] },
+  focus: { tables: ['focusSessions', 'focusPlans'], xpModule: 'focus' },
+  cycle: { tables: ['cycleEntries'], consent: { scope: 'cycle', flag: 'cycleEnabled' } },
+  energy: { tables: ['weightLogs', 'energyProfiles'], consent: { scope: 'energy', flag: 'energyEnabled' } },
 };
 
-/** Exclusão de dados (H9). Cada operação roda numa única transação. */
+/** Exclusão de dados (H9/D11). Cada operação roda numa única transação. */
 export class DeleteService {
   constructor(private readonly db: RotinaDB) {}
 
-  /** Remove registros, planos e recorrências do módulo (filhos antes dos pais). */
-  async deleteModule(module: ModuleType): Promise<void> {
-    const names = MODULE_TABLES[module];
-    const tables = [...names.map((t) => this.db.table(t)), this.db.recurrencePlans];
+  /** Remove registros, planos, recorrências, XP e consentimentos do módulo. */
+  async deleteModule(module: DataModule): Promise<void> {
+    const plan = MODULES[module];
+    const names: string[] = [...plan.tables];
+    if (plan.recurrence) names.push('recurrencePlans');
+    if (plan.xpModule) names.push('xpLedger');
+    if (plan.consent) names.push('consentRecords', 'profile');
+    const tables = names.map((t) => this.db.table(t));
     await this.db.transaction('rw', tables, async () => {
-      for (const t of names) await this.db.table(t).clear();
-      await this.db.recurrencePlans.where('moduleType').equals(module).delete();
+      for (const t of plan.tables) await this.db.table(t).clear();
+      if (plan.recurrence) await this.db.recurrencePlans.where('moduleType').equals(plan.recurrence).delete();
+      if (plan.xpModule) await this.db.xpLedger.where('module').equals(plan.xpModule).delete();
+      if (plan.consent) {
+        await this.db.consentRecords.where('scope').equals(plan.consent.scope).delete();
+        await this.db.profile.update(PROFILE_ID, { [plan.consent.flag]: false });
+      }
     });
   }
 
