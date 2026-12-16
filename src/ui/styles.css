@@ -1,0 +1,20 @@
+/* Base mínima. Alvos de toque ≥ 44 px e contraste AA (requisito de acessibilidade). */
+:root {
+  --cor-primaria: #2f7d5b;
+  --cor-texto: #1a1a1a;
+  --cor-fundo: #ffffff;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--cor-texto);
+  background: var(--cor-fundo);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select { font: inherit; min-height: 44px; }
+.app { min-height: 100dvh; display: flex; flex-direction: column; }
+.screen { flex: 1; padding: 16px; padding-bottom: 88px; }
+.tabbar {
+  position: fixed; inset: auto 0 0 0; display: grid; grid-template-columns: repeat(5, 1fr);
+  border-top: 1px solid #ddd; background: var(--cor-fundo); padding-bottom: env(safe-area-inset-bottom);
+}
+.tabbar button { border: 0; background: none; min-height: 56px; }
+.tabbar button[aria-current='page'] { color: var(--cor-primaria); font-weight: 700; }
