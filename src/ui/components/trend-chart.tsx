@@ -89,8 +89,18 @@ interface Scale {
   y: (v: number) => number;
 }
 
+/**
+ * Amplitude mínima do eixo por unidade: sem ela, 70,0 → 70,3 kg ocuparia a
+ * altura toda e uma oscilação normal de água pareceria uma grande mudança.
+ */
+const MIN_SPAN: Readonly<Record<string, number>> = { kg: 2 };
+
+function hasValues(series: TrendSeries): boolean {
+  return series.points.some((p) => isNum(p.value) || (isNum(p.min) && isNum(p.max)));
+}
+
 /** Uma escala por unidade (kcal e kg não dividem o mesmo eixo). */
-function scaleFor(series: readonly TrendSeries[]): Scale {
+function scaleFor(series: readonly TrendSeries[], unit: string): Scale {
   const values = series.flatMap((s) => s.points.flatMap((p) => [p.value, p.min, p.max].filter(isNum)));
   let min = values.length > 0 ? Math.min(...values) : 0;
   let max = values.length > 0 ? Math.max(...values) : 1;
@@ -102,6 +112,12 @@ function scaleFor(series: readonly TrendSeries[]): Scale {
     const pad = (max - min) * 0.08;
     min -= pad;
     max += pad;
+  }
+  const minSpan = MIN_SPAN[unit] ?? 0;
+  if (max - min < minSpan) {
+    const center = (min + max) / 2;
+    min = center - minSpan / 2;
+    max = center + minSpan / 2;
   }
   return {
     min,
@@ -167,7 +183,7 @@ export function TrendChart({ title, series }: TrendChartProps) {
   const x = (i: number): number => PAD.left + (n <= 1 ? PLOT_W / 2 : (i / (n - 1)) * PLOT_W);
 
   const units = [...new Set(series.map((s) => s.unit))];
-  const scales = new Map(units.map((u) => [u, scaleFor(series.filter((s) => s.unit === u))]));
+  const scales = new Map(units.map((u) => [u, scaleFor(series.filter((s) => s.unit === u), u)]));
   const leftUnit = units[0];
   const rightUnit = units[1];
   const leftScale = leftUnit !== undefined ? scales.get(leftUnit) : undefined;
@@ -176,6 +192,7 @@ export function TrendChart({ title, series }: TrendChartProps) {
   const step = n <= 7 ? 1 : Math.ceil(n / 6);
   const tickIdx = labels.map((_, i) => i).filter((i) => (n - 1 - i) % step === 0);
   const yTicks = [0, 0.5, 1].map((f) => PAD.top + PLOT_H * f);
+  const empty = !series.some(hasValues);
 
   return (
     <figure class="trend" aria-label={title}>
@@ -278,6 +295,7 @@ export function TrendChart({ title, series }: TrendChartProps) {
           );
         })}
       </svg>
+      {empty && <p class="muted">Sem dados no período.</p>}
 
       <ul class="trend__legend">
         {series.map((s, si) => {
@@ -323,7 +341,8 @@ export function TrendChart({ title, series }: TrendChartProps) {
         })}
       </ul>
 
-      <div class="trend__table-wrap">
+      {/* Rolável na horizontal em telas estreitas: foco por teclado e nome para leitor de tela. */}
+      <div class="trend__table-wrap" role="group" tabIndex={0} aria-label={`Tabela: ${title} (rolável)`}>
         <table class="trend__table">
           <caption>{title}</caption>
           <thead>
@@ -341,6 +360,8 @@ export function TrendChart({ title, series }: TrendChartProps) {
               <tr key={`${label}-${i}`}>
                 <th scope="row">{label}</th>
                 {series.map((s) => (
+                  // O espaço inicial separa as células no textContent da linha ("16/12 1.800 70"),
+                  // que é o que leitores de tela no modo de leitura linear e os testes leem; não aparece na tela.
                   <td key={s.id}> {cellText(s.points[i], s)}</td>
                 ))}
               </tr>

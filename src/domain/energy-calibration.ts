@@ -346,3 +346,63 @@ export function dataNeeds(days: readonly CalibrationDay[], today: LocalDate, pro
 
   return needs;
 }
+
+/** Faixa de gasto com ponto central (fórmula do dia ou calibrada). */
+export interface PointRange extends KcalRange {
+  point: number;
+}
+
+export interface CalibratedRange extends PointRange {
+  /** Meia-largura relativa da faixa: (max − min) / 2 / point. */
+  relativeMargin: number;
+  /** `true` quando `k` ficou num dos limites de K_BOUNDS (o observado puxava além). */
+  kLimited: boolean;
+}
+
+/** Meia-largura relativa de uma faixa; não finita ou ponto ≤ 0 ⇒ `undefined`. */
+function relativeMarginOf(range: PointRange): number | undefined {
+  const rel = (range.max - range.min) / 2 / range.point;
+  return range.point > 0 && Number.isFinite(rel) && rel >= 0 ? rel : undefined;
+}
+
+/**
+ * Faixa do gasto calibrado a partir da faixa da fórmula do dia (H15: toda
+ * estimativa com margem; a margem acompanha a confiança `w`).
+ *
+ * - Dados insuficientes: devolve a própria faixa da fórmula.
+ * - Calibrado: centro = ponto da fórmula × `multiplier` (= w·k + 1 − w) e
+ *   margem relativa = (1 − w)·margem relativa da fórmula + w·margem relativa
+ *   do observado, com margem relativa = (max − min) / 2 / ponto.
+ *
+ * A margem NÃO encolhe só porque `w` cresce: ela é uma média ponderada das
+ * duas margens relativas, então só diminui com `w` quando o observado é mais
+ * estreito que a fórmula (o que acontece com mais pesagens e mais dias válidos,
+ * pois o ruído da inclinação cai). Se o observado for mais largo, a margem
+ * calibrada cresce com `w` — e é isso que deve ser mostrado.
+ *
+ * Margem relativa limitada a [0; 1] (o mínimo nunca fica negativo). Faixa da
+ * fórmula inválida (ponto ≤ 0 ou não finito) volta sem calibração.
+ */
+export function calibratedRange(formula: PointRange, cal: CalibrationResult): CalibratedRange {
+  const formulaRel = relativeMarginOf(formula);
+  if (cal.status !== 'calibrated' || formulaRel === undefined) {
+    return {
+      min: formula.min,
+      max: formula.max,
+      point: formula.point,
+      relativeMargin: formulaRel ?? 0,
+      kLimited: false,
+    };
+  }
+  const w = clamp(cal.w, 0, 1);
+  const observedRel = relativeMarginOf(cal.observedKcal) ?? formulaRel;
+  const relativeMargin = clamp((1 - w) * formulaRel + w * observedRel, 0, 1);
+  const point = formula.point * cal.multiplier;
+  return {
+    point,
+    min: point * (1 - relativeMargin),
+    max: point * (1 + relativeMargin),
+    relativeMargin,
+    kLimited: cal.k <= K_BOUNDS.min || cal.k >= K_BOUNDS.max,
+  };
+}

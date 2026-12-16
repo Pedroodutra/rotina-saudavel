@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
-import type { EnergyDay } from '../../data/repositories/energy-repo';
+import type { EnergyDay, EnergyTrainingBreakdown } from '../../data/repositories/energy-repo';
 import {
   ENERGY_MODEL_VERSION,
   MET_SOURCE,
@@ -14,7 +14,13 @@ import {
   type TrainingIntensity,
   type WeightLog,
 } from '../../domain/energy';
-import type { CalibrationResult, DataNeed } from '../../domain/energy-calibration';
+import {
+  CALIBRATION_WINDOW_DAYS,
+  K_BOUNDS,
+  calibratedRange,
+  type CalibrationResult,
+  type DataNeed,
+} from '../../domain/energy-calibration';
 import { deviceTimeZone, isLocalDate, localToUtc, utcToLocalDate } from '../../domain/time';
 import type { LocalDate } from '../../domain/types';
 import { formatMilli, parseDecimalMilli } from '../components/food-form';
@@ -35,6 +41,18 @@ function int(n: number): string {
 /** "1.900–2.300 kcal". */
 function kcalRange(range: KcalRange): string {
   return `${int(range.min)}–${int(range.max)} kcal`;
+}
+
+const decimalFormat = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+
+/** "0,7", "1,3", "0,95". */
+function decimal(n: number): string {
+  return decimalFormat.format(n);
+}
+
+/** "±10%" a partir de uma margem relativa (0,1). */
+function percentMargin(relative: number): string {
+  return `±${int(relative * 100)}%`;
 }
 
 /** "de -400 a -100 kcal" (usada só para o balanço). */
@@ -167,24 +185,35 @@ function profileToForm(p: EnergyProfile | undefined): ProfileForm {
   };
 }
 
+interface ProfileErrors {
+  height?: string;
+  birthYear?: string;
+  /** Falha ao gravar (texto amigável, nunca a mensagem crua do erro). */
+  general?: string;
+}
+
 /** Formulário do perfil; `key` = id do perfil vigente, para recomeçar com os valores salvos. */
 function ProfileFormBlock({
   data,
   loaded,
+  onStart,
   onSaved,
 }: {
   data: DataLayer;
   loaded: Loaded;
+  /** Chamado no início de cada tentativa de salvar (limpa avisos anteriores). */
+  onStart: () => void;
   onSaved: () => Promise<void>;
 }) {
   const [form, setForm] = useState<ProfileForm>(() => profileToForm(loaded.profile));
-  const [profileError, setProfileError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<ProfileErrors>({});
   const [busy, setBusy] = useState(false);
 
   async function saveProfile(e: Event): Promise<void> {
     e.preventDefault();
-    setProfileError(null);
-    const errors: string[] = [];
+    onStart();
+    setErrors({});
+    const found: ProfileErrors = {};
     const profile: Omit<EnergyProfile, 'id' | 'createdAtUtc'> = {
       effectiveFrom: loaded.date,
       trainingIntensity: form.intensity,
@@ -194,7 +223,7 @@ function ProfileFormBlock({
     if (heightText !== '') {
       const milli = parseDecimalMilli(heightText);
       const cm = milli / 1000;
-      if (!Number.isFinite(milli) || cm < 50 || cm > 260) errors.push('Altura em cm, entre 50 e 260 (ex.: 170).');
+      if (!Number.isFinite(milli) || cm < 50 || cm > 260) found.height = 'Altura em cm, entre 50 e 260 (ex.: 170).';
       else profile.heightCm = cm;
     }
     const yearText = form.birthYear.trim();
@@ -202,22 +231,22 @@ function ProfileFormBlock({
       const year = /^\d{4}$/.test(yearText) ? Number(yearText) : Number.NaN;
       const current = Number(loaded.date.slice(0, 4));
       if (!Number.isFinite(year) || year < 1900 || year > current) {
-        errors.push(`Ano de nascimento com 4 dígitos, entre 1900 e ${current}.`);
+        found.birthYear = `Ano de nascimento com 4 dígitos, entre 1900 e ${current}.`;
       } else profile.birthYear = year;
     }
     if (form.sex !== '') profile.sex = form.sex;
     if (form.activity !== '') profile.activityLevel = form.activity;
 
-    if (errors.length > 0) {
-      setProfileError(errors.join(' '));
+    if (found.height || found.birthYear) {
+      setErrors(found);
       return;
     }
     setBusy(true);
     try {
       await data.energy.saveProfile(profile, new Date().toISOString());
       await onSaved();
-    } catch (err) {
-      setProfileError(err instanceof Error ? err.message : 'Não foi possível salvar as medidas.');
+    } catch {
+      setErrors({ general: 'Não foi possível salvar as medidas. Tente de novo.' });
     } finally {
       setBusy(false);
     }
@@ -240,7 +269,14 @@ function ProfileFormBlock({
             autoComplete="off"
             value={form.height}
             onInput={set('height')}
+            aria-invalid={errors.height ? 'true' : undefined}
+            aria-describedby={errors.height ? 'balanco-altura-erro' : undefined}
           />
+          {errors.height && (
+            <p id="balanco-altura-erro" class="field__error" role="alert">
+              {errors.height}
+            </p>
+          )}
         </div>
         <div class="field">
           <label for="balanco-ano">Ano de nascimento</label>
@@ -251,7 +287,14 @@ function ProfileFormBlock({
             autoComplete="off"
             value={form.birthYear}
             onInput={set('birthYear')}
+            aria-invalid={errors.birthYear ? 'true' : undefined}
+            aria-describedby={errors.birthYear ? 'balanco-ano-erro' : undefined}
           />
+          {errors.birthYear && (
+            <p id="balanco-ano-erro" class="field__error" role="alert">
+              {errors.birthYear}
+            </p>
+          )}
         </div>
       </div>
       <div class="field">
@@ -288,9 +331,9 @@ function ProfileFormBlock({
           ))}
         </select>
       </div>
-      {profileError && (
+      {errors.general && (
         <p class="field__error" role="alert">
-          {profileError}
+          {errors.general}
         </p>
       )}
       <div class="form__actions">
@@ -302,23 +345,31 @@ function ProfileFormBlock({
   );
 }
 
+/** Erro do registro de peso e o campo a marcar (`general` = falha ao gravar). */
+interface WeightError {
+  field: 'weight' | 'date' | 'general';
+  text: string;
+}
+
 function MeasuresSection({ data, loaded, onSaved }: { data: DataLayer; loaded: Loaded; onSaved: () => Promise<void> }) {
   const [weight, setWeight] = useState('');
   const [weightDate, setWeightDate] = useState<string>(loaded.date);
-  const [weightError, setWeightError] = useState<string | null>(null);
+  const [weightError, setWeightError] = useState<WeightError | null>(null);
   const [busy, setBusy] = useState(false);
-  const [profileSaved, setProfileSaved] = useState(false);
+  /** Aviso da última ação concluída; some na próxima ação. */
+  const [status, setStatus] = useState<string | null>(null);
 
   async function registerWeight(e: Event): Promise<void> {
     e.preventDefault();
+    setStatus(null);
     setWeightError(null);
     const grams = parseDecimalMilli(weight);
     if (!Number.isFinite(grams) || grams < 20_000 || grams > 400_000) {
-      setWeightError('Informe o peso em kg, entre 20 e 400 (ex.: 72,5).');
+      setWeightError({ field: 'weight', text: 'Informe o peso em kg, entre 20 e 400 (ex.: 72,5).' });
       return;
     }
     if (!isLocalDate(weightDate) || weightDate > loaded.date) {
-      setWeightError('Escolha uma data de pesagem até hoje.');
+      setWeightError({ field: 'date', text: 'Escolha uma data de pesagem até hoje.' });
       return;
     }
     const tz = deviceTimeZone();
@@ -327,9 +378,10 @@ function MeasuresSection({ data, loaded, onSaved }: { data: DataLayer; loaded: L
     try {
       await data.energy.addWeight(grams, recordedAt, tz);
       setWeight('');
+      setStatus('Peso registrado.');
       await onSaved();
-    } catch (err) {
-      setWeightError(err instanceof Error ? err.message : 'Não foi possível registrar o peso.');
+    } catch {
+      setWeightError({ field: 'general', text: 'Não foi possível registrar o peso. Tente de novo.' });
     } finally {
       setBusy(false);
     }
@@ -354,8 +406,8 @@ function MeasuresSection({ data, loaded, onSaved }: { data: DataLayer; loaded: L
               autoComplete="off"
               value={weight}
               onInput={(e) => setWeight((e.currentTarget as HTMLInputElement).value)}
-              aria-invalid={weightError ? 'true' : undefined}
-              aria-describedby={weightError ? 'balanco-peso-erro' : undefined}
+              aria-invalid={weightError?.field === 'weight' ? 'true' : undefined}
+              aria-describedby={weightError?.field === 'weight' ? 'balanco-peso-erro' : undefined}
             />
           </div>
           <div class="field">
@@ -366,12 +418,14 @@ function MeasuresSection({ data, loaded, onSaved }: { data: DataLayer; loaded: L
               max={loaded.date}
               value={weightDate}
               onInput={(e) => setWeightDate((e.currentTarget as HTMLInputElement).value)}
+              aria-invalid={weightError?.field === 'date' ? 'true' : undefined}
+              aria-describedby={weightError?.field === 'date' ? 'balanco-peso-erro' : undefined}
             />
           </div>
         </div>
         {weightError && (
           <p id="balanco-peso-erro" class="field__error" role="alert">
-            {weightError}
+            {weightError.text}
           </p>
         )}
         <div class="form__actions">
@@ -386,7 +440,7 @@ function MeasuresSection({ data, loaded, onSaved }: { data: DataLayer; loaded: L
           <h3 id="balanco-pesos" class="energy__subtitle">
             Histórico de peso
           </h3>
-          <ul class="energy__weights" aria-labelledby="balanco-pesos">
+          <ul class="energy__weights" aria-labelledby="balanco-pesos" tabIndex={0}>
             {recent.map((w) => (
               <li key={w.id}>
                 <span>{longDate(w.localDate)}</span>
@@ -403,12 +457,15 @@ function MeasuresSection({ data, loaded, onSaved }: { data: DataLayer; loaded: L
         key={loaded.profile?.id ?? 'sem-perfil'}
         data={data}
         loaded={loaded}
+        onStart={() => setStatus(null)}
         onSaved={async () => {
-          setProfileSaved(true);
+          setStatus('Medidas salvas.');
           await onSaved();
         }}
       />
-      {profileSaved && <p role="status">Medidas salvas.</p>}
+      <p role="status" class="muted">
+        {status ?? ''}
+      </p>
     </section>
   );
 }
@@ -453,7 +510,7 @@ function DaySection({ day }: { day: EnergyDay }) {
         </div>
         {balance.status === 'estimate' && (
           <div>
-            <dt>Balanço (estimativa)</dt>
+            <dt>{notMarked ? 'Balanço (estimativa parcial: dia não marcado como completo)' : 'Balanço (estimativa)'}</dt>
             <dd>{kcalFromTo(balance.balance)}</dd>
           </div>
         )}
@@ -476,44 +533,63 @@ function DaySection({ day }: { day: EnergyDay }) {
 
 // ---------- treinos ----------
 
+/** Trabalho, descanso e volume: comuns aos treinos com e sem kcal. */
+function TrainingStats({ breakdown, kcal }: { breakdown: Omit<EnergyTrainingBreakdown, 'sessionId'>; kcal: string }) {
+  return (
+    <dl class="energy__stats">
+      <div>
+        <dt>Tempo de trabalho</dt>
+        <dd>{duration(breakdown.workSeconds)}</dd>
+      </div>
+      <div>
+        <dt>Tempo de descanso</dt>
+        <dd>{duration(breakdown.restSeconds)}</dd>
+      </div>
+      <div>
+        <dt>Volume</dt>
+        <dd>{int(breakdown.volumeGramReps / 1000)} kg</dd>
+      </div>
+      <div>
+        <dt>Gasto estimado</dt>
+        <dd>{kcal}</dd>
+      </div>
+    </dl>
+  );
+}
+
+/**
+ * Treinos concluídos do dia. Com peso vigente vêm em `trainings` (com kcal);
+ * sem nenhum peso registrado até o dia, o repositório manda só o detalhamento
+ * em `trainingsWithoutKcal`. `day.weightKg` é o peso registrado NAQUELE dia e
+ * não decide nada aqui.
+ */
 function TrainingsSection({ day }: { day: EnergyDay }) {
+  const withoutKcal = day.trainingsWithoutKcal ?? [];
+  const items =
+    day.trainings.length > 0
+      ? day.trainings.map((t) => ({ id: t.sessionId, breakdown: t.energy, kcal: kcalRange(t.energy.kcal) }))
+      : withoutKcal.map((t) => ({ id: t.sessionId, breakdown: t, kcal: 'aparece depois do primeiro peso registrado' }));
   return (
     <section class="energy__block" aria-labelledby="balanco-treinos">
       <h2 id="balanco-treinos" class="section-title">
         Treinos do dia
       </h2>
-      {day.trainings.length === 0 ? (
-        <p class="muted">
-          {day.weightKg === undefined && !day.estimate.ok
-            ? 'O gasto do treino usa o peso; ele aparece aqui depois do primeiro peso registrado.'
-            : 'Nenhum treino concluído hoje.'}
-        </p>
+      {items.length === 0 ? (
+        <p class="muted">Nenhum treino concluído hoje.</p>
       ) : (
-        <ul class="energy__trainings">
-          {day.trainings.map((t, i) => (
-            <li key={t.sessionId} class="card">
-              {day.trainings.length > 1 && <p class="card__title">Treino {i + 1}</p>}
-              <dl class="energy__stats">
-                <div>
-                  <dt>Tempo de trabalho</dt>
-                  <dd>{duration(t.energy.workSeconds)}</dd>
-                </div>
-                <div>
-                  <dt>Tempo de descanso</dt>
-                  <dd>{duration(t.energy.restSeconds)}</dd>
-                </div>
-                <div>
-                  <dt>Volume</dt>
-                  <dd>{int(t.energy.volumeGramReps / 1000)} kg</dd>
-                </div>
-                <div>
-                  <dt>Gasto estimado</dt>
-                  <dd>{kcalRange(t.energy.kcal)}</dd>
-                </div>
-              </dl>
-            </li>
-          ))}
-        </ul>
+        <>
+          {day.trainings.length === 0 && (
+            <p class="muted">kcal: aparece depois do primeiro peso registrado (o gasto do treino usa o peso).</p>
+          )}
+          <ul class="energy__trainings">
+            {items.map((t, i) => (
+              <li key={t.id} class="card">
+                {items.length > 1 && <p class="card__title">Treino {i + 1}</p>}
+                <TrainingStats breakdown={t.breakdown} kcal={t.kcal} />
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );
@@ -522,7 +598,11 @@ function TrainingsSection({ day }: { day: EnergyDay }) {
 // ---------- calibração ----------
 
 function CalibrationSection({ day, calibration }: { day: EnergyDay; calibration: CalibrationResult }) {
-  const formula = day.estimate.ok ? day.estimate.expenditure : undefined;
+  // As margens da fórmula (±10% repouso, ±25% treino) são simétricas: o ponto é o meio da faixa.
+  const formula = day.estimate.ok
+    ? { ...day.estimate.expenditure, point: (day.estimate.expenditure.min + day.estimate.expenditure.max) / 2 }
+    : undefined;
+  const calibrated = formula ? calibratedRange(formula, calibration) : undefined;
   return (
     <section class="energy__block" aria-labelledby="balanco-calibracao">
       <h2 id="balanco-calibracao" class="section-title">
@@ -537,23 +617,20 @@ function CalibrationSection({ day, calibration }: { day: EnergyDay; calibration:
       )}
       <dl class="energy__stats">
         <div>
-          <dt>Estimativa da fórmula</dt>
-          <dd>{formula ? kcalRange(formula) : '—'}</dd>
+          <dt>Estimativa da fórmula (hoje)</dt>
+          <dd>{formula ? `${kcalRange(formula)}, faixa aproximada` : '—'}</dd>
         </div>
         {calibration.status === 'calibrated' && (
           <>
             <div>
-              <dt>Gasto observado</dt>
-              <dd>{kcalRange(calibration.observedKcal)}</dd>
+              <dt>Gasto observado (média de {CALIBRATION_WINDOW_DAYS} dias)</dt>
+              <dd>{kcalRange(calibration.observedKcal)}, faixa aproximada</dd>
             </div>
             <div>
-              <dt>Gasto calibrado</dt>
+              <dt>Gasto calibrado (hoje)</dt>
               <dd>
-                {formula
-                  ? kcalRange({
-                      min: formula.min * calibration.multiplier,
-                      max: formula.max * calibration.multiplier,
-                    })
+                {calibrated
+                  ? `${kcalRange(calibrated)}, faixa aproximada (${percentMargin(calibrated.relativeMargin)})`
                   : '—'}
               </dd>
             </div>
@@ -572,7 +649,29 @@ function CalibrationSection({ day, calibration }: { day: EnergyDay; calibration:
           <dd>{calibration.weighIns}</dd>
         </div>
       </dl>
-      <p class="muted">Janela dos últimos 28 dias. Versão do modelo: {calibration.modelVersion}.</p>
+      {calibration.status === 'calibrated' && (
+        <>
+          <p class="muted">
+            Fórmula e calibrado são de hoje (incluem o treino do dia); o observado é a média dos dias da janela. Não são a
+            mesma grandeza.
+          </p>
+          <p class="muted">
+            {`Conta: calibrado = fórmula × (w·k + 1 − w) = fórmula × ${decimal(calibration.multiplier)}, com k limitado entre ${decimal(K_BOUNDS.min)} e ${decimal(K_BOUNDS.max)}`}
+            {formula &&
+              ` (${kcalRange({ min: formula.min * calibration.multiplier, max: formula.max * calibration.multiplier })} só com o multiplicador)`}
+            ; a margem mistura a da fórmula e a do observado, pesadas por w, e só encolhe quando o observado é mais
+            estreito.
+          </p>
+          {calibrated?.kLimited && (
+            <p class="energy__note">
+              {`A diferença entre o observado e a fórmula passou do limite do ajuste; o cálculo usa k = ${decimal(calibration.k)}, o limite.`}
+            </p>
+          )}
+        </>
+      )}
+      <p class="muted">
+        Janela dos últimos {CALIBRATION_WINDOW_DAYS} dias. Versão do modelo: {calibration.modelVersion}.
+      </p>
       {calibration.needs.length > 0 && (
         <>
           <h3 id="balanco-melhorar" class="energy__subtitle">
@@ -712,16 +811,24 @@ export function EnergyScreen({ data }: ScreenProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  /** Número da última requisição: respostas de requisições anteriores são ignoradas (ex.: 7 → 30 → 7 rápido). */
+  const lastRequest = useRef(0);
+
   const reload = useCallback(
     async (r: Range): Promise<void> => {
+      const request = ++lastRequest.current;
+      const isCurrent = () => request === lastRequest.current;
       try {
         const on = await data.energy.isEnabled();
+        if (!isCurrent()) return;
         setEnabled(on);
         if (!on) return;
-        setLoaded(await loadEnergy(data, r));
+        const result = await loadEnergy(data, r);
+        if (!isCurrent()) return;
+        setLoaded(result);
         setLoadError(null);
-      } catch (err) {
-        setLoadError(err instanceof Error ? err.message : 'Não foi possível carregar o Balanço.');
+      } catch {
+        if (isCurrent()) setLoadError('Não foi possível carregar o Balanço. Tente abrir a tela de novo.');
       }
     },
     [data],
@@ -744,8 +851,12 @@ export function EnergyScreen({ data }: ScreenProps) {
           <p>Para ligar, abra Ajustes, na parte de módulos opcionais.</p>
         </div>
       )}
-      {loadError && <p class="notice">{loadError}</p>}
-      {enabled && !loaded && !loadError && <p class="muted">Carregando…</p>}
+      {loadError && (
+        <p class="notice" role="alert">
+          {loadError}
+        </p>
+      )}
+      {(enabled === null || (enabled && !loaded)) && !loadError && <p class="muted">Carregando…</p>}
       {enabled && loaded && (
         <>
           <p class="muted">Tudo aqui é estimativa, mostrada como faixa, com fonte e margem de erro.</p>
