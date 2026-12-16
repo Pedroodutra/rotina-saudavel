@@ -18,6 +18,7 @@ import { SettingsConfirm } from '../components/settings-confirm';
 import type { ScreenProps } from '../tabs';
 import './health.css';
 import './settings.css';
+import './nutrition.css';
 import './focus.css';
 
 const WEEKDAYS: ReadonlyArray<{ day: Weekday; label: string; short: string }> = [
@@ -314,6 +315,15 @@ function useNow(running: boolean): number {
   return now;
 }
 
+/** Aviso único quando a sessão passa do alvo com a tela aberta. */
+const EXPIRED_NOTICE = 'O horário-alvo passou. Escolha como registrar.';
+/** Ação gravada, mas a releitura falhou: a tela pode estar desatualizada. */
+const RELOAD_FAILED = 'Salvo, mas não foi possível atualizar a tela.';
+/** Intervalo de checagem da virada do dia local (semana do histórico). */
+const DAY_CHECK_MS = 1000;
+
+type FocusTarget = 'pause' | 'resume' | 'history';
+
 // ---------- Tela ----------
 
 /** Foco (H11): planos, cronômetro com pausas, recuperação de sessão vencida e histórico semanal. */
@@ -324,11 +334,21 @@ export function FocusScreen({ data }: ScreenProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  /** Sessão vencida que pede escolha (detectada ao carregar). */
+  /** Sessão vencida detectada ao carregar (abre o diálogo sozinha uma vez). */
   const [expiredId, setExpiredId] = useState<string | null>(null);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  /** Horário digitado no diálogo de recuperação, por sessão (sobrevive a Esc e reabrir). */
+  const [recoveryEnd, setRecoveryEnd] = useState<{ id: string; value: string } | null>(null);
+  /** Para onde mover o foco depois da próxima renderização sem gravação em curso. */
+  const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
+  const pauseRef = useRef<HTMLButtonElement>(null);
+  const resumeRef = useRef<HTMLButtonElement>(null);
+  const historyRef = useRef<HTMLHeadingElement>(null);
+  const chooseRef = useRef<HTMLButtonElement>(null);
+  /** Última sessão cuja passagem do alvo já foi anunciada. */
+  const expiredAnnounced = useRef<string | null>(null);
 
   /** Última sessão vencida vista: o diálogo abre sozinho só uma vez por sessão. */
   const expiredSeen = useRef<string | null>(null);
@@ -369,6 +389,45 @@ export function FocusScreen({ data }: ScreenProps) {
 
   const open = loaded?.open;
   const now = useNow(open?.status === 'active');
+  /** Calculado a cada render: a sessão pode vencer com a tela aberta. */
+  const expired =
+    open !== undefined && (open.id === expiredId || needsExpiredConfirmation(open, new Date(now).toISOString()));
+  const openId = open?.id;
+
+  // Passou do alvo com a tela aberta: troca os botões e avisa uma vez, sem abrir o diálogo.
+  useEffect(() => {
+    if (!expired || openId === undefined || expiredAnnounced.current === openId) return;
+    expiredAnnounced.current = openId;
+    if (expiredSeen.current === openId) return; // detectada ao carregar: o diálogo já abriu
+    expiredSeen.current = openId;
+    setStatus(EXPIRED_NOTICE);
+    // Se o botão focado (Pausar/Encerrar) sumiu, o foco não fica perdido no documento.
+    if (document.activeElement === null || document.activeElement === document.body) chooseRef.current?.focus();
+  }, [expired, openId]);
+
+  useEffect(() => {
+    if (focusTarget === null || busy) return;
+    const target = { pause: pauseRef, resume: resumeRef, history: historyRef }[focusTarget].current;
+    target?.focus();
+    setFocusTarget(null);
+  }, [focusTarget, busy, loaded]);
+
+  // Virada do dia local com a tela aberta: recarrega a semana do histórico.
+  const loadedDate = loaded?.date;
+  useEffect(() => {
+    if (loadedDate === undefined) return undefined;
+    let active = true;
+    const handle = setInterval(() => {
+      if (today() !== loadedDate) {
+        clearInterval(handle);
+        loadFocus(data).then((next) => active && apply(next), () => undefined);
+      }
+    }, DAY_CHECK_MS);
+    return () => {
+      active = false;
+      clearInterval(handle);
+    };
+  }, [loadedDate, data, apply]);
 
   if (!loaded) {
     return (
@@ -384,14 +443,20 @@ export function FocusScreen({ data }: ScreenProps) {
     setBusy(true);
     setActionError(null);
     try {
-      await action();
-      await reload();
+      try {
+        await action();
+      } catch (error) {
+        setActionError(failure(error));
+        await reload().catch(() => undefined);
+        return false;
+      }
+      try {
+        await reload();
+      } catch {
+        setActionError(RELOAD_FAILED);
+      }
       setStatus(done);
       return true;
-    } catch (error) {
-      setActionError(failure(error));
-      await reload().catch(() => undefined);
-      return false;
     } finally {
       setBusy(false);
     }
@@ -441,11 +506,13 @@ export function FocusScreen({ data }: ScreenProps) {
 
   // ----- Cronômetro -----
   async function pause(session: FocusSession): Promise<void> {
-    await run(() => data.focus.pause(session.id, nowUtc()).then(() => undefined), 'Cronômetro pausado.', timerFailure('pausar'));
+    const ok = await run(() => data.focus.pause(session.id, nowUtc()).then(() => undefined), 'Cronômetro pausado.', timerFailure('pausar'));
+    if (ok) setFocusTarget('resume');
   }
 
   async function resume(session: FocusSession): Promise<void> {
-    await run(() => data.focus.resume(session.id, nowUtc()).then(() => undefined), 'Cronômetro retomado.', timerFailure('retomar'));
+    const ok = await run(() => data.focus.resume(session.id, nowUtc()).then(() => undefined), 'Cronômetro retomado.', timerFailure('retomar'));
+    if (ok) setFocusTarget('pause');
   }
 
   async function finish(session: FocusSession): Promise<void> {
@@ -464,17 +531,26 @@ export function FocusScreen({ data }: ScreenProps) {
     setBusy(true);
     setRecoveryError(null);
     try {
-      const saved = await data.focus.resolveExpired(session.id, choice, nowUtc());
+      let saved: FocusSession;
+      try {
+        saved = await data.focus.resolveExpired(session.id, choice, nowUtc());
+      } catch {
+        setRecoveryError('Não foi possível registrar a escolha. A sessão continua aberta; tente de novo.');
+        await reload().catch(() => undefined);
+        return;
+      }
       setRecoveryOpen(false);
-      await reload();
+      setRecoveryEnd(null);
+      try {
+        await reload();
+      } catch {
+        setActionError(RELOAD_FAILED);
+      }
       setStatus(
         saved.status === 'discarded'
           ? `Sessão de ${saved.activityNameSnapshot} descartada.`
           : `Sessão de ${saved.activityNameSnapshot} registrada: ${minutes(saved.validSeconds ?? 0)} min.`,
       );
-    } catch {
-      setRecoveryError('Não foi possível registrar a escolha. A sessão continua aberta; tente de novo.');
-      await reload().catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -487,12 +563,14 @@ export function FocusScreen({ data }: ScreenProps) {
       `Sessão de ${session.activityNameSnapshot} excluída.`,
       () => 'Não foi possível excluir a sessão. Tente de novo.',
     );
-    if (ok) setConfirmDelete(null);
+    if (ok) {
+      setConfirmDelete(null);
+      setFocusTarget('history');
+    }
   }
 
   const planName = (planId: string): string => loaded.allPlans.find((p) => p.id === planId)?.name ?? 'Atividade';
   const isArchived = (planId: string): boolean => loaded.allPlans.find((p) => p.id === planId)?.archivedAt !== undefined;
-  const expired = open !== undefined && open.id === expiredId;
   const elapsed = open ? validSeconds(open, new Date(now).toISOString()) : 0;
 
   return (
@@ -514,26 +592,30 @@ export function FocusScreen({ data }: ScreenProps) {
             Cronômetro
           </h2>
           <p class="focus__activity">{open.activityNameSnapshot}</p>
-          <p class="focus__elapsed" role="timer" aria-live="off" aria-label={`Tempo válido de ${open.activityNameSnapshot}`}>
-            {formatElapsed(elapsed)}
+          <p class="focus__elapsed">
+            <span class="visually-hidden">Tempo válido de {open.activityNameSnapshot}: </span>
+            <span role="timer" aria-live="off">
+              {formatElapsed(elapsed)}
+            </span>
           </p>
           <p class="card__detail">
             Início às {clock(open.startedAtUtc, open.timeZoneId)} · alvo de {minutes(open.targetDurationSecondsSnapshot)} min
+            {open.timeZoneId === deviceTimeZone() ? '' : ` (fuso ${open.timeZoneId})`}
             {open.status === 'paused' ? ' · pausado' : ''}
           </p>
           <div class="card__actions">
             {expired ? (
-              <button type="button" class="btn btn--primary" disabled={busy} onClick={() => setRecoveryOpen(true)}>
+              <button ref={chooseRef} type="button" class="btn btn--primary" disabled={busy} onClick={() => setRecoveryOpen(true)}>
                 Escolher como registrar
               </button>
             ) : (
               <>
                 {open.status === 'active' ? (
-                  <button type="button" class="btn" disabled={busy} onClick={() => void pause(open)}>
+                  <button ref={pauseRef} type="button" class="btn" disabled={busy} onClick={() => void pause(open)}>
                     Pausar
                   </button>
                 ) : (
-                  <button type="button" class="btn" disabled={busy} onClick={() => void resume(open)}>
+                  <button ref={resumeRef} type="button" class="btn" disabled={busy} onClick={() => void resume(open)}>
                     Retomar
                   </button>
                 )}
@@ -596,7 +678,7 @@ export function FocusScreen({ data }: ScreenProps) {
       />
 
       <section aria-labelledby="foco-historico" class="focus__block">
-        <h2 id="foco-historico" class="section-title">
+        <h2 id="foco-historico" class="section-title" ref={historyRef} tabIndex={-1}>
           Histórico da semana
         </h2>
         {loaded.summary.length === 0 ? (
@@ -665,6 +747,8 @@ export function FocusScreen({ data }: ScreenProps) {
           session={open}
           busy={busy}
           error={recoveryError}
+          {...(recoveryEnd?.id === open.id ? { endValue: recoveryEnd.value } : {})}
+          onEndValueChange={(value) => setRecoveryEnd({ id: open.id, value })}
           onResolve={(choice) => void resolve(open, choice)}
           onDismiss={() => setRecoveryOpen(false)}
         />

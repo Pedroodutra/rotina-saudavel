@@ -18,8 +18,7 @@
 .focus__session { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--cor-borda); }
 .focus__session-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 
-/* Erro ao lado do campo (mesmo padrão da Alimentação). */
-.field__error { margin: 0; padding-left: 8px; font-weight: 600; color: var(--cor-texto); border-left: 4px solid #c62828; }
+/* .field__error vem de nutrition.css (importado pela tela), como no Ciclo. */
 
 /* Diálogo de sessão vencida. */
 .focus-recovery__backdrop {
