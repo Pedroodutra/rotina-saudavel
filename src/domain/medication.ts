@@ -40,7 +40,16 @@ export type OccurrenceResponse =
   | { kind: 'pending' } // ainda não chegou ou acabou de chegar
   | { kind: 'no_response' }; // passou e não houve registro: "sem resposta registrada"
 
-export type MedicationPlanChanges = Partial<Pick<MedicationPlan, 'name' | 'instructions' | 'startsOn' | 'endsOn'>>;
+/**
+ * Alterações de um plano. Campo ausente (`undefined`) = não mexe; nas datas,
+ * `null` = remover (a pessoa apagou o Início/Fim).
+ */
+export interface MedicationPlanChanges {
+  name?: string;
+  instructions?: string;
+  startsOn?: LocalDate | null;
+  endsOn?: LocalDate | null;
+}
 
 /** Nome obrigatório; instrução é texto livre; datas opcionais válidas com início <= fim; revisão inteira >= 1. */
 export function validateMedicationPlan(plan: MedicationPlan): ValidationResult {
@@ -59,13 +68,18 @@ export function validateMedicationPlan(plan: MedicationPlan): ValidationResult {
   return errors.length === 0 ? { ok: true } : { ok: false, errors };
 }
 
-/** Aplica alterações. Se nome ou instrução mudarem, incrementa `revision`. Registros antigos não mudam. */
+/**
+ * Aplica alterações. Se nome ou instrução mudarem, incrementa `revision`. Registros antigos não mudam.
+ * Datas: `null` remove; mudar só datas não cria revisão.
+ */
 export function reviseMedicationPlan(plan: MedicationPlan, changes: MedicationPlanChanges): MedicationPlan {
   const next: MedicationPlan = { ...plan };
   if (changes.name !== undefined) next.name = changes.name;
   if (changes.instructions !== undefined) next.instructions = changes.instructions;
-  if (changes.startsOn !== undefined) next.startsOn = changes.startsOn;
-  if (changes.endsOn !== undefined) next.endsOn = changes.endsOn;
+  if (changes.startsOn === null) delete next.startsOn;
+  else if (changes.startsOn !== undefined) next.startsOn = changes.startsOn;
+  if (changes.endsOn === null) delete next.endsOn;
+  else if (changes.endsOn !== undefined) next.endsOn = changes.endsOn;
   const textChanged = next.name !== plan.name || next.instructions !== plan.instructions;
   if (textChanged) next.revision = plan.revision + 1;
   return next;

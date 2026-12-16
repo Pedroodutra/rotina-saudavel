@@ -86,6 +86,8 @@ export function WaterScreen({ data }: ScreenProps) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [status, setStatus] = useState<string>('');
   const [busy, setBusy] = useState(false);
+  // Erros da janela só aparecem depois que a pessoa conclui um campo (blur/change) ou tenta salvar.
+  const [showErrors, setShowErrors] = useState(false);
 
   const reload = useCallback(async (withForm: boolean) => {
     const next = await loadWater(data);
@@ -131,8 +133,13 @@ export function WaterScreen({ data }: ScreenProps) {
     };
   }
 
+  /** Campo concluído: `change` (valor confirmado) ou `blur`. Não dispara a cada tecla. */
+  const reveal = () => setShowErrors(true);
+  const fieldProps = (field: keyof Form) => ({ value: form[field], onInput: update(field), onChange: reveal, onBlur: reveal });
+
   async function save(e: Event): Promise<void> {
     e.preventDefault();
+    setShowErrors(true);
     if (busy || formErrors(form).length > 0) return;
     setBusy(true);
     setSaveError(null);
@@ -206,16 +213,16 @@ export function WaterScreen({ data }: ScreenProps) {
         <div class="form__row">
           <div class="field">
             <label for="agua-inicio">Início</label>
-            <input id="agua-inicio" type="time" value={form.start} onInput={update('start')} />
+            <input id="agua-inicio" type="time" {...fieldProps('start')} />
           </div>
           <div class="field">
             <label for="agua-fim">Fim</label>
-            <input id="agua-fim" type="time" value={form.end} onInput={update('end')} />
+            <input id="agua-fim" type="time" {...fieldProps('end')} />
           </div>
         </div>
         <div class="field">
           <label for="agua-intervalo">Intervalo (minutos)</label>
-          <input id="agua-intervalo" type="number" inputMode="numeric" min={15} step={5} value={form.interval} onInput={update('interval')} />
+          <input id="agua-intervalo" type="number" inputMode="numeric" min={15} step={5} {...fieldProps('interval')} />
         </div>
 
         {reminderCount !== undefined && (
@@ -226,7 +233,7 @@ export function WaterScreen({ data }: ScreenProps) {
 
         <div class="field">
           <label for="agua-quantidade">Quantidade por lembrete (ml)</label>
-          <input id="agua-quantidade" type="number" inputMode="numeric" min={1} value={form.amount} onInput={update('amount')} />
+          <input id="agua-quantidade" type="number" inputMode="numeric" min={1} {...fieldProps('amount')} />
         </div>
         <div class="field">
           <label for="agua-rapido">Botões de registro rápido (ml)</label>
@@ -235,9 +242,9 @@ export function WaterScreen({ data }: ScreenProps) {
             type="text"
             inputMode="numeric"
             autoComplete="off"
-            value={form.quick}
+            {...fieldProps('quick')}
             aria-describedby="agua-rapido-dica"
-            onInput={update('quick')}
+           
           />
           <p id="agua-rapido-dica" class="field__hint">
             Separe por vírgula, ex.: 150, 250, 500
@@ -250,9 +257,9 @@ export function WaterScreen({ data }: ScreenProps) {
             type="number"
             inputMode="numeric"
             min={1}
-            value={form.goal}
+            {...fieldProps('goal')}
             aria-describedby="agua-meta-dica"
-            onInput={update('goal')}
+           
           />
           <p id="agua-meta-dica" class="field__hint">
             As necessidades de água variam de pessoa para pessoa. Se quiser uma referência, converse com um profissional de
@@ -260,7 +267,7 @@ export function WaterScreen({ data }: ScreenProps) {
           </p>
         </div>
 
-        {errors.length > 0 && (
+        {showErrors && errors.length > 0 && (
           <div role="alert" class="notice">
             <ul class="error-list">
               {errors.map((message) => (

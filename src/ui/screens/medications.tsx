@@ -5,6 +5,7 @@ import {
   validateMedicationPlan,
   type MedicationLogStatus,
   type MedicationPlan,
+  type MedicationPlanChanges,
   type OccurrenceResponse,
 } from '../../domain/medication';
 import { expandPlan, validateRule } from '../../domain/recurrence';
@@ -404,8 +405,11 @@ export function MedicationsScreen({ data }: ScreenProps) {
   }
 
   async function edit(planId: string, input: MedicationInput): Promise<void> {
-    const { rule, ...changes } = input;
-    await data.medication.update(planId, changes, rule);
+    const { rule, startsOn, endsOn, ...text } = input;
+    // Campo de data vazio na edição = remover a data do plano.
+    const changes: MedicationPlanChanges = { ...text, startsOn: startsOn ?? null, endsOn: endsOn ?? null };
+    const today = utcToLocalDate(new Date().toISOString(), deviceTimeZone());
+    await data.medication.update(planId, changes, rule, today);
     await reload();
     setEditingId(null);
     setStatus(`${input.name} atualizado.`);

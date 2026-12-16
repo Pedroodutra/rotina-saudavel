@@ -1,7 +1,7 @@
 import type { MedicationLogRecord, MedicationPlanRecord, RotinaDB } from '../db';
 import type { FieldCipher } from '../field-cipher';
 import { validateRule } from '../../domain/recurrence';
-import { deviceTimeZone } from '../../domain/time';
+import { deviceTimeZone, utcToLocalDate } from '../../domain/time';
 import type { IsoUtc, LocalDate, Occurrence, RecurrencePlan, RecurrenceRule, ValidationResult } from '../../domain/types';
 import {
   buildMedicationLog,
@@ -84,8 +84,23 @@ export class MedicationRepository {
   /**
    * Edita via `reviseMedicationPlan` (nova revisão); registros antigos ficam intactos.
    * Mudança de horários (`rule`) também conta como nova revisão.
+   *
+   * Datas (`null` = remover) atualizam a recorrência sem criar revisão:
+   * - Fim removido: some o `endDate`.
+   * - Início removido: `anchorDate` vira o menor entre a âncora atual e `today`.
+   *   Se o início antigo era futuro, o plano passa a valer a partir de hoje; se já
+   *   tinha passado, a âncora fica igual (não muda a fase de "a cada N dias" nem
+   *   inventa ocorrências antes do início real). A âncora original de criação não
+   *   é guardada quando havia Início, por isso não dá para "voltar" a ela.
+   *
+   * @param today data local de hoje; padrão: agora no fuso da recorrência.
    */
-  async update(planId: string, changes: MedicationPlanChanges, rule?: RecurrenceRule): Promise<MedicationPlan> {
+  async update(
+    planId: string,
+    changes: MedicationPlanChanges,
+    rule?: RecurrenceRule,
+    today?: LocalDate,
+  ): Promise<MedicationPlan> {
     const [stored, recurrence] = await this.db.transaction('r', this.db.medicationPlans, this.db.recurrencePlans, async () => {
       const p = await this.db.medicationPlans.get(planId);
       return [p, p ? await this.db.recurrencePlans.get(p.recurrencePlanId) : undefined] as const;
@@ -100,8 +115,14 @@ export class MedicationRepository {
     if (rule) assertValid(validateRule(rule));
 
     const nextRecurrence: RecurrencePlan = { ...recurrence, rule: rule ?? recurrence.rule };
-    if (revised.startsOn !== undefined) nextRecurrence.anchorDate = revised.startsOn;
+    if (revised.startsOn !== undefined) {
+      nextRecurrence.anchorDate = revised.startsOn;
+    } else if (current.startsOn !== undefined) {
+      const localToday = today ?? utcToLocalDate(new Date().toISOString(), recurrence.timeZoneId);
+      nextRecurrence.anchorDate = recurrence.anchorDate < localToday ? recurrence.anchorDate : localToday;
+    }
     if (revised.endsOn !== undefined) nextRecurrence.endDate = revised.endsOn;
+    else if (current.endsOn !== undefined) delete nextRecurrence.endDate;
 
     const record = await this.encryptPlan(revised);
     await this.db.transaction('rw', this.db.medicationPlans, this.db.recurrencePlans, async () => {
