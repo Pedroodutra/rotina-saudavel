@@ -127,11 +127,21 @@ export function trainingNetKcal(met: number, weightKg: number, durationSeconds: 
   return (met - 1) * weightKg * (durationSeconds / 3600);
 }
 
-/** Perfil vigente no dia: o de maior `effectiveFrom` ≤ `date`. */
+/**
+ * Perfil vigente no dia: o de maior `effectiveFrom` ≤ `date`. Empate no
+ * `effectiveFrom` (salvo de novo no mesmo dia): vale o `createdAtUtc` mais recente.
+ */
 export function profileAt(profiles: readonly EnergyProfile[], date: LocalDate): EnergyProfile | undefined {
   let best: EnergyProfile | undefined;
   for (const p of profiles) {
-    if (p.effectiveFrom <= date && (!best || p.effectiveFrom > best.effectiveFrom)) best = p;
+    if (p.effectiveFrom > date) continue;
+    if (
+      !best ||
+      p.effectiveFrom > best.effectiveFrom ||
+      (p.effectiveFrom === best.effectiveFrom && p.createdAtUtc > best.createdAtUtc)
+    ) {
+      best = p;
+    }
   }
   return best;
 }
@@ -168,6 +178,11 @@ export function estimateDay(input: {
   profile: EnergyProfile | undefined;
   weightGrams: number | undefined;
   trainings: readonly TrainingForEnergy[];
+  /**
+   * Gasto de treino já calculado por sessão (`trainingSessionEnergy`, D-E1). Quando
+   * informado, tem prioridade sobre o cálculo por MET × duração de `trainings`.
+   */
+  trainingKcal?: readonly (KcalRange & { point: number })[];
 }): DailyEnergyEstimate {
   const { localDate, profile, weightGrams } = input;
   const missing: MissingInput[] = [];
@@ -193,11 +208,20 @@ export function estimateDay(input: {
   const reeKcal = restingEnergyKcal({ weightKg, heightCm: profile.heightCm, ageYears, sex: profile.sex });
   const activityFactor = ACTIVITY_FACTORS[profile.activityLevel];
   const met = TRAINING_MET[profile.trainingIntensity];
-  const trainingKcal = input.trainings.reduce(
-    (sum, t) => sum + trainingNetKcal(met.met, weightKg, durationSecondsBetween(t.startedAtUtc, t.endedAtUtc)),
-    0,
-  );
   const daily = reeKcal * activityFactor;
+  let training: KcalRange & { point: number };
+  if (input.trainingKcal) {
+    training = input.trainingKcal.reduce(
+      (sum, t) => ({ min: sum.min + t.min, max: sum.max + t.max, point: sum.point + t.point }),
+      { min: 0, max: 0, point: 0 },
+    );
+  } else {
+    const point = input.trainings.reduce(
+      (sum, t) => sum + trainingNetKcal(met.met, weightKg, durationSecondsBetween(t.startedAtUtc, t.endedAtUtc)),
+      0,
+    );
+    training = { min: point * (1 - TRAINING_MARGIN), max: point * (1 + TRAINING_MARGIN), point };
+  }
 
   return {
     ok: true,
@@ -205,16 +229,18 @@ export function estimateDay(input: {
     localDate,
     reeKcal,
     activityFactor,
-    trainingNetKcal: trainingKcal,
+    trainingNetKcal: training.point,
     expenditure: {
-      min: daily * (1 - REE_MARGIN) + trainingKcal * (1 - TRAINING_MARGIN),
-      max: daily * (1 + REE_MARGIN) + trainingKcal * (1 + TRAINING_MARGIN),
+      min: daily * (1 - REE_MARGIN) + training.min,
+      max: daily * (1 + REE_MARGIN) + training.max,
     },
     assumptions: [
       `Repouso pela fórmula de Mifflin-St Jeor, margem de ±${REE_MARGIN * 100}%.`,
       `Idade aproximada pelo ano de nascimento (${ageYears} anos, ±1 ano).`,
       `Fator de atividade do dia a dia: ${activityFactor}.`,
-      `Treino: MET ${met.met} (intensidade ${intensityLabel[profile.trainingIntensity]}, Compendium ${met.compendiumCode}), margem de ±${TRAINING_MARGIN * 100}%.`,
+      input.trainingKcal
+        ? `Treino: por séries (trabalho com MET ${TRAINING_MET.light.met}/${TRAINING_MET.moderate.met}/${TRAINING_MET.vigorous.met} por intensidade da série, descanso com MET ${REST_MET}), margem de ±${TRAINING_MARGIN * 100}%.`
+        : `Treino: MET ${met.met} (intensidade ${intensityLabel[profile.trainingIntensity]}, Compendium ${met.compendiumCode}), margem de ±${TRAINING_MARGIN * 100}%.`,
       `Fonte do MET: ${MET_SOURCE}`,
     ],
   };
