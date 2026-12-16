@@ -3,7 +3,16 @@ interface UpdateBannerProps {
   onApply: () => void;
 }
 
-// SCAFFOLD: substituir em T-010
-export function UpdateBanner(_props: UpdateBannerProps) {
-  return null;
+/** Aviso discreto de nova versão (H1): nunca atualiza sozinho. */
+export function UpdateBanner({ onApply }: UpdateBannerProps) {
+  return (
+    <div class="update-banner">
+      <p role="status" class="update-banner__text">
+        Nova versão disponível.
+      </p>
+      <button type="button" class="btn btn--primary" onClick={() => onApply()}>
+        Atualizar
+      </button>
+    </div>
+  );
 }

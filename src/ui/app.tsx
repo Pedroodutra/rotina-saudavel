@@ -1,25 +1,89 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { DataLayer } from '../data';
+import { ADULT_NOTICE_VERSION } from '../data/repositories/profile-repo';
+import { UpdateBanner } from './components/update-banner';
+import { OnboardingScreen } from './screens/onboarding';
+import { TodayScreen } from './screens/today';
 import { TABS, type TabId } from './tabs';
 
 interface AppProps {
   data: DataLayer;
+  /** Há nova versão esperando (o T-014 liga isto ao service worker). */
+  updateAvailable?: boolean;
+  /** Aplica a nova versão; só é chamado quando a pessoa toca em "Atualizar". */
+  onApplyUpdate?: () => void;
 }
 
+type Phase = 'loading' | 'onboarding' | 'ready' | 'error';
+
 /**
- * Casca do app: barra de abas inferior e troca de tela por estado local
- * (sem biblioteca de rotas — são só 5 telas).
+ * Casca do app: inicializa a cifra, aplica o portão 18+ (H2) e mostra a barra
+ * de abas inferior com troca de tela por estado local (sem roteador — D8).
  */
-// SCAFFOLD: substituir em T-010 (portão de onboarding 18+, aviso de nova versão, acessibilidade da barra)
-export function App({ data }: AppProps) {
+export function App({ data, updateAvailable = false, onApplyUpdate }: AppProps) {
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<TabId>('today');
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      await data.cipher.init();
+      const profile = await data.profile.get();
+      // Texto 18+ atualizado pede nova confirmação.
+      const confirmed = profile?.adultConfirmedAt !== undefined && profile.adultNoticeVersion === ADULT_NOTICE_VERSION;
+      if (active) setPhase(confirmed ? 'ready' : 'onboarding');
+    })().catch(() => {
+      if (active) setPhase('error');
+    });
+    return () => {
+      active = false;
+    };
+  }, [data]);
+
+  async function confirmAdult(): Promise<void> {
+    setSaving(true);
+    try {
+      await data.profile.confirmAdult(new Date().toISOString());
+      setTab('today');
+      setPhase('ready');
+    } catch {
+      setPhase('error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const banner = updateAvailable && onApplyUpdate ? <UpdateBanner onApply={onApplyUpdate} /> : null;
+
+  if (phase !== 'ready') {
+    return (
+      <div class="app">
+        {banner}
+        <main class="screen screen--solo">
+          {phase === 'loading' && <p class="muted">Carregando…</p>}
+          {phase === 'error' && (
+            <p role="alert">Não foi possível abrir os dados deste aparelho. Feche e abra o app de novo.</p>
+          )}
+          {phase === 'onboarding' && <OnboardingScreen onConfirmAdult={confirmAdult} busy={saving} />}
+        </main>
+      </div>
+    );
+  }
+
   const current = TABS.find((t) => t.id === tab) ?? TABS[0];
   if (!current) return null;
   const { Screen } = current;
+
   return (
     <div class="app">
+      {banner}
       <main class="screen">
-        <Screen data={data} />
+        {current.id === 'today' ? (
+          <TodayScreen data={data} onOpenTraining={() => setTab('training')} />
+        ) : (
+          <Screen key={current.id} data={data} />
+        )}
       </main>
       <nav class="tabbar" aria-label="Seções">
         {TABS.map((t) => (
