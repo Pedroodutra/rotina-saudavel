@@ -56,54 +56,98 @@ export interface WeeklyAdherenceInput {
   focusGoals: ReadonlyArray<{ weeklyTargetSeconds: number; validSeconds: number }>;
 }
 
-export function trainingRewardKey(_occurrenceKey: string): string {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-103
+export function trainingRewardKey(occurrenceKey: string): string {
+  return `training:occ:${occurrenceKey}`;
 }
 
-export function focusRewardKey(_sessionId: string): string {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-103
+export function focusRewardKey(sessionId: string): string {
+  return `focus:session:${sessionId}`;
 }
 
 /** Monta um award; devolve `null` se já existe award com a mesma `rewardKey` ou se `xpAmount <= 0`. */
 export function buildAward(
-  _input: Omit<XpEntry, 'entryType' | 'awardKey' | 'reversesId'>,
-  _existing: readonly XpEntry[],
+  input: Omit<XpEntry, 'entryType' | 'awardKey' | 'reversesId'>,
+  existing: readonly XpEntry[],
 ): XpEntry | null {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-103
+  if (!(input.xpAmount > 0)) return null;
+  const duplicate = existing.some((e) => e.entryType === 'award' && e.rewardKey === input.rewardKey);
+  if (duplicate) return null;
+  return { ...input, entryType: 'award', awardKey: input.rewardKey };
 }
 
 /** Estorno integral do award; `null` se ele já foi estornado. */
-export function buildReversal(_award: XpEntry, _id: string, _nowUtc: IsoUtc, _existing: readonly XpEntry[]): XpEntry | null {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-103
+export function buildReversal(award: XpEntry, id: string, nowUtc: IsoUtc, existing: readonly XpEntry[]): XpEntry | null {
+  if (award.entryType !== 'award') return null;
+  const alreadyReversed = existing.some((e) => e.entryType === 'reversal' && e.reversesId === award.id);
+  if (alreadyReversed) return null;
+  return {
+    id,
+    rewardKey: award.rewardKey,
+    entryType: 'reversal',
+    reversesId: award.id,
+    module: award.module,
+    activityRefId: award.activityRefId,
+    sourceRef: award.sourceRef,
+    localDate: award.localDate,
+    xpAmount: -award.xpAmount,
+    ruleId: award.ruleId,
+    createdAtUtc: nowUtc,
+  };
 }
 
 /** Segundos que contam para XP numa sessão: no máximo a duração-alvo do snapshot. */
-export function focusEligibleSeconds(_validSeconds: number, _targetSecondsSnapshot: number): number {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-103
+export function focusEligibleSeconds(validSeconds: number, targetSecondsSnapshot: number): number {
+  return Math.max(0, Math.min(validSeconds, targetSecondsSnapshot));
 }
 
 /**
  * XP a creditar para a nova sessão de foco:
  * `min(12, floor(Σ elegíveis do dia / 300)) − XP líquido já lançado` (nunca negativo).
  */
-export function focusXpDelta(_dayEligibleSeconds: readonly number[], _netAlreadyAwarded: number): number {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-103
+export function focusXpDelta(dayEligibleSeconds: readonly number[], netAlreadyAwarded: number): number {
+  const daySeconds = dayEligibleSeconds.reduce((sum, s) => sum + Math.max(0, s), 0);
+  const dayXp = Math.min(FOCUS_DAILY_CAP_XP, Math.floor(daySeconds / FOCUS_BLOCK_SECONDS));
+  return Math.max(0, dayXp - netAlreadyAwarded);
 }
 
-export function totalXp(_entries: readonly XpEntry[]): number {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-103
+export function totalXp(entries: readonly XpEntry[]): number {
+  return entries.reduce((sum, e) => sum + e.xpAmount, 0);
 }
 
-/** `floor(100 × (n − 1)^1,5)`; nível 1 = 0 XP. */
-export function levelThreshold(_level: number): number {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-103
+/** Raiz quadrada inteira exata (piso), sem erro de ponto flutuante. */
+function isqrt(value: bigint): bigint {
+  if (value < 2n) return value;
+  let x = BigInt(Math.floor(Math.sqrt(Number(value))));
+  while (x * x > value) x -= 1n;
+  while ((x + 1n) * (x + 1n) <= value) x += 1n;
+  return x;
 }
 
-export function levelProgress(_totalXp: number): LevelProgress {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-103
+/**
+ * `floor(100 × (n − 1)^1,5)`; nível 1 = 0 XP.
+ * Calculado como `isqrt(10⁴ × (n − 1)³)` em inteiros, para que os limiares sejam exatos.
+ */
+export function levelThreshold(level: number): number {
+  const k = BigInt(Math.max(0, Math.floor(level) - 1));
+  return Number(isqrt(10_000n * k * k * k));
+}
+
+export function levelProgress(totalXp: number): LevelProgress {
+  const xp = Math.max(0, totalXp);
+  let level = 1;
+  while (levelThreshold(level + 1) <= xp) level += 1;
+  const currentThreshold = levelThreshold(level);
+  const nextThreshold = levelThreshold(level + 1);
+  const progress = (xp - currentThreshold) / (nextThreshold - currentThreshold);
+  return { level, totalXp, currentThreshold, nextThreshold, progress };
 }
 
 /** % semanal de planos cumpridos (treinos planejados + metas de foco), sem contar descanso. `null` se nada foi planejado. */
-export function weeklyAdherencePercent(_input: WeeklyAdherenceInput): number | null {
-  throw new Error('não implementado'); // SCAFFOLD: substituir em T-103
+export function weeklyAdherencePercent(input: WeeklyAdherenceInput): number | null {
+  const planned = Math.max(0, input.plannedTrainings);
+  const completed = Math.min(planned, Math.max(0, input.completedTrainings));
+  const focusMet = input.focusGoals.filter((g) => g.validSeconds >= g.weeklyTargetSeconds).length;
+  const total = planned + input.focusGoals.length;
+  if (total === 0) return null;
+  return Math.round(((completed + focusMet) / total) * 100);
 }
