@@ -10,5 +10,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+    // e2e/ é do Playwright (npm run e2e), não do vitest.
+    exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
   },
 });

@@ -4,14 +4,18 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 // O service worker é gerado pelo Workbox (modo generateSW) com precache de
 // todo o build. registerType 'prompt' = a nova versão só é ativada quando a
-// pessoa tocar em "Atualizar" (H1). Detalhes do fluxo de atualização: T-014.
+// pessoa tocar em "Atualizar" (H1); o registro fica em src/pwa/register-sw.ts.
+// Sem runtime caching: o app não faz requisições para fora da própria origem.
 export default defineConfig({
+  // manifest.json em dist/.vite/ é lido por scripts/check-bundle.mjs.
+  build: { manifest: true },
   plugins: [
     preact(),
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,
-      includeAssets: ['icons/*.svg'],
+      // Os ícones já entram pelo globPatterns; não duplicar com includeAssets.
+      includeManifestIcons: false,
       manifest: {
         name: 'Rotina Saudável',
         short_name: 'Rotina',
@@ -22,11 +26,16 @@ export default defineConfig({
         display: 'standalone',
         background_color: '#ffffff',
         theme_color: '#2f7d5b',
-        // SCAFFOLD: substituir em T-014 (ícones PNG 192/512 e maskable)
-        icons: [{ src: 'icons/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+        // Gerados por scripts/generate-icons.mjs.
+        icons: [
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'icons/icon-512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
+        // manifest.webmanifest entra automaticamente pelo plugin.
+        globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
         navigateFallback: '/index.html',
         cleanupOutdatedCaches: true,
       },
