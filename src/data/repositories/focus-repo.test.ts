@@ -78,7 +78,9 @@ async function sessaoConcluida(planId: string, inicio: IsoUtc, duracaoMin: numbe
 }
 
 async function ledgerFoco(): Promise<XpEntry[]> {
-  return db.xpLedger.filter((e) => e.module === 'focus').toArray();
+  // Ordem cronológica: o id é um UUID aleatório, então a ordem da chave primária não diz nada.
+  const entries = await db.xpLedger.filter((e) => e.module === 'focus').toArray();
+  return entries.sort((a, b) => a.createdAtUtc.localeCompare(b.createdAtUtc));
 }
 
 function soma(entries: readonly XpEntry[]): number {
