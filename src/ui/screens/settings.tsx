@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
+import { MAX_BACKUP_FILE_CHARS } from '../../data/backup-service';
 import { buildAlarmLink, IOS_SHORTCUT_NAME, type AlarmPlatform } from '../../domain/alarm';
 import { BackupError, type BackupErrorReason } from '../../domain/backup';
 import { buildIcs, GENERIC_REMINDER_TEXT, scheduleFingerprint, type IcsSource } from '../../domain/ics';
-import type { LocalTime, ModuleType, RecurrencePlan, RecurrenceRule } from '../../domain/types';
+import { CYCLE_CONSENT_VERSION } from '../../domain/cycle';
+import { ENERGY_CONSENT_VERSION } from '../../domain/energy';
+import type { DataModule, LocalTime, RecurrencePlan, RecurrenceRule } from '../../domain/types';
 import { waterWindowTimes } from '../../domain/water';
+import { ConsentDialog } from '../components/consent-dialog';
 import { SettingsConfirm } from '../components/settings-confirm';
 import { deliverFile, type DeliveryResult } from '../share';
 import type { ScreenProps } from '../tabs';
@@ -15,11 +19,19 @@ interface SettingsScreenProps extends ScreenProps {
   platform?: AlarmPlatform;
   /** Recarrega o app depois de "Excluir tudo" (reinicia a cifra). Padrão: `location.reload()`. */
   reload?: () => void;
+  /** Avisa a casca depois de ligar, desligar ou excluir os dados de Ciclo/Balanço (ela relê o perfil). */
+  onModulesChanged?: () => void;
 }
 
 const MIN_PASSWORD_LENGTH = 8;
 const WATER_TITLE = 'Beber água';
 const ICS_FILE_NAME = 'rotina-saudavel-lembretes.ics';
+/**
+ * Maior arquivo de backup aceito na importação, checado por `File.size` antes de ler o texto
+ * (bytes ≥ caracteres, então o limite em bytes nunca deixa passar um texto maior que o do serviço).
+ */
+const MAX_BACKUP_FILE_BYTES = MAX_BACKUP_FILE_CHARS;
+const IMPORT_TOO_BIG = 'Este arquivo é grande demais para ser um backup do app (limite de 50 MB). Seus dados atuais não mudaram.';
 
 interface MedicationAlarms {
   planId: string;
@@ -34,17 +46,57 @@ interface Loaded {
   fingerprint: string;
   icsSources: IcsSource[];
   medications: MedicationAlarms[];
+  cycleEnabled: boolean;
+  energyEnabled: boolean;
 }
 
-type DeleteTarget = ModuleType | 'all';
-type Pending = { kind: 'import' } | { kind: 'delete'; target: DeleteTarget } | null;
+type OptionalModule = 'cycle' | 'energy';
+type DeleteTarget = DataModule | 'all';
+type Pending =
+  | { kind: 'import' }
+  | { kind: 'delete'; target: DeleteTarget }
+  | { kind: 'consent'; module: OptionalModule }
+  | null;
 
 const DELETE_LABEL: Record<DeleteTarget, string> = {
   water: 'Água',
   medication: 'Remédios',
   training: 'Treino',
+  nutrition: 'Alimentação',
+  focus: 'Foco',
+  cycle: 'Ciclo',
+  energy: 'Balanço',
   all: 'tudo',
 };
+const DELETE_ORDER: readonly DataModule[] = ['water', 'medication', 'training', 'nutrition', 'focus', 'cycle', 'energy'];
+
+/** Explicação curta e texto de consentimento de cada módulo opcional (H12, H15). */
+const OPTIONAL_MODULES: ReadonlyArray<{
+  module: OptionalModule;
+  name: string;
+  summary: string;
+  consent: string;
+  policyVersion: string;
+}> = [
+  {
+    module: 'cycle',
+    name: 'Ciclo',
+    summary:
+      'Registro descritivo do ciclo menstrual: início do sangramento, sintomas, energia e observações. Não prevê ovulação nem fase e não recomenda nada.',
+    consent:
+      'O Ciclo guarda, cifrados neste aparelho, o início do sangramento, os sintomas escolhidos, a energia (1 a 5) e observações livres. Ele só descreve o que você registrar: não prevê ovulação nem fase, não muda o treino e não recomenda nada. Você pode desligar quando quiser, e excluir os dados em "Excluir dados".',
+    policyVersion: CYCLE_CONSENT_VERSION,
+  },
+  {
+    module: 'energy',
+    name: 'Balanço',
+    summary:
+      'Gasto e balanço energético calculados a partir das suas medidas, refeições e treinos. É sempre uma estimativa, mostrada como faixa, com fonte, premissas e margem de erro.',
+    consent:
+      'O Balanço usa peso, altura, ano de nascimento e sexo usado na fórmula, cifrados neste aparelho, junto com as refeições e os treinos registrados, para calcular uma estimativa do gasto e do balanço do dia. A estimativa tem margem de erro: o app não prevê perda de peso e não recomenda déficit, meta ou piso calórico. Você pode desligar quando quiser, e excluir os dados em "Excluir dados".',
+    policyVersion: ENERGY_CONSENT_VERSION,
+  },
+];
 
 const IMPORT_ERROR: Record<BackupErrorReason, string> = {
   wrong_password_or_tampered: 'Senha errada ou arquivo alterado. Seus dados atuais não mudaram.',
@@ -86,10 +138,12 @@ function ruleTimes(rule: RecurrenceRule): LocalTime[] {
 }
 
 async function loadSettings(data: DataLayer): Promise<Loaded> {
-  const [profile, water, medications] = await Promise.all([
+  const [profile, water, medications, cycleEnabled, energyEnabled] = await Promise.all([
     data.profile.get(),
     data.water.getConfig(),
     data.medication.listActive(),
+    data.cycle.isEnabled(),
+    data.energy.isEnabled(),
   ]);
   const plans: RecurrencePlan[] = [...(water ? [water.plan] : []), ...medications.map((m) => m.recurrence)];
   const icsSources: IcsSource[] = [
@@ -105,11 +159,13 @@ async function loadSettings(data: DataLayer): Promise<Loaded> {
     medications: medications
       .filter(({ recurrence }) => recurrence.enabled)
       .map(({ plan, recurrence }) => ({ planId: plan.id, name: plan.name, times: ruleTimes(recurrence.rule) })),
+    cycleEnabled,
+    energyEnabled,
   };
 }
 
-/** Ajustes (H7, H8, H9): Calendário, alarme, backup cifrado e exclusão de dados. */
-export function SettingsScreen({ data, platform, reload = () => location.reload() }: SettingsScreenProps) {
+/** Ajustes (H7, H8, H9, H12, H15): Calendário, alarme, backup cifrado, módulos opcionais e exclusão de dados. */
+export function SettingsScreen({ data, platform, reload = () => location.reload(), onModulesChanged }: SettingsScreenProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [alarmPlatform] = useState<AlarmPlatform>(() => platform ?? detectPlatform());
@@ -133,6 +189,10 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
   const [deleteStatus, setDeleteStatus] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+
+  const [moduleStatus, setModuleStatus] = useState<string | null>(null);
+  const [moduleError, setModuleError] = useState<string | null>(null);
+  const [moduleBusy, setModuleBusy] = useState(false);
 
   const [pending, setPending] = useState<Pending>(null);
 
@@ -257,6 +317,10 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
       setImportError('Escolha o arquivo de backup.');
       return;
     }
+    if (importFile.size > MAX_BACKUP_FILE_BYTES) {
+      setImportError(IMPORT_TOO_BIG);
+      return;
+    }
     if (importPassword === '') {
       setImportError('Digite a senha do arquivo.');
       return;
@@ -267,6 +331,11 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
 
   async function confirmImport(): Promise<void> {
     if (!importFile) return;
+    if (importFile.size > MAX_BACKUP_FILE_BYTES) {
+      setImportError(IMPORT_TOO_BIG);
+      setPending(null);
+      return;
+    }
     setImportBusy(true);
     try {
       await data.backup.importFile(await importFile.text(), importPassword);
@@ -292,6 +361,7 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
         return;
       }
       await data.deletion.deleteModule(target);
+      if (target === 'cycle' || target === 'energy') onModulesChanged?.();
       await refresh();
       setDeleteStatus(`Dados de ${DELETE_LABEL[target]} excluídos.`);
     } catch {
@@ -300,6 +370,32 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
       setDeleteBusy(false);
       setPending(null);
     }
+  }
+
+  async function setModuleEnabled(module: OptionalModule, enabled: boolean): Promise<void> {
+    const name = module === 'cycle' ? 'Ciclo' : 'Balanço';
+    setModuleBusy(true);
+    setModuleStatus(null);
+    setModuleError(null);
+    try {
+      const repo = module === 'cycle' ? data.cycle : data.energy;
+      if (enabled) await repo.enable(new Date().toISOString());
+      else await repo.disable();
+      setPending(null);
+      onModulesChanged?.();
+      await refresh();
+      setModuleStatus(enabled ? `${name} ligado.` : `${name} desligado. Os registros continuam guardados.`);
+    } catch {
+      setModuleError(`Não foi possível ${enabled ? 'ligar' : 'desligar'} o ${name}. Tente de novo.`);
+    } finally {
+      setModuleBusy(false);
+    }
+  }
+
+  function askEnable(module: OptionalModule): void {
+    setModuleStatus(null);
+    setModuleError(null);
+    setPending({ kind: 'consent', module });
   }
 
   function askDelete(target: DeleteTarget): void {
@@ -311,6 +407,7 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
   const alarmLabel = (name: string) => (state.showDetails ? name : GENERIC_REMINDER_TEXT);
   const alarmTimes = state.medications.filter((m) => m.times.length > 0);
   const pendingDelete = pending?.kind === 'delete' ? pending.target : null;
+  const pendingConsent = pending?.kind === 'consent' ? OPTIONAL_MODULES.find((m) => m.module === pending.module) : undefined;
   const reminder = backupReminder(state.lastBackupAtUtc);
 
   return (
@@ -492,11 +589,72 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
         </form>
       </section>
 
+      <section class="settings__section" aria-labelledby="ajustes-modulos">
+        <h2 id="ajustes-modulos">Módulos opcionais</h2>
+        <p class="muted">Ficam desligados até você ligar. Ao ligar, o app pede um consentimento separado.</p>
+        <ul class="settings__list">
+          {OPTIONAL_MODULES.map(({ module, name, summary }) => {
+            const enabled = module === 'cycle' ? state.cycleEnabled : state.energyEnabled;
+            const hintId = `ajustes-modulo-${module}`;
+            return (
+              <li key={module} class="card">
+                <p class="card__title">
+                  {name} <span class="muted">({enabled ? 'ligado' : 'desligado'})</span>
+                </p>
+                <p class="settings__hint">{summary}</p>
+                {enabled && (
+                  <p id={hintId} class="muted settings__hint">
+                    Desligar esconde a área, mas não apaga os registros nem o consentimento.
+                  </p>
+                )}
+                <div class="card__actions">
+                  {enabled ? (
+                    <button
+                      type="button"
+                      class="btn"
+                      disabled={moduleBusy}
+                      aria-describedby={hintId}
+                      onClick={() => void setModuleEnabled(module, false)}
+                    >
+                      Desligar {name}
+                    </button>
+                  ) : (
+                    <button type="button" class="btn btn--primary" disabled={moduleBusy} onClick={() => askEnable(module)}>
+                      Ligar {name}
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {pendingConsent && (
+          <ConsentDialog
+            id={`consentimento-${pendingConsent.module}`}
+            title={`Ligar o ${pendingConsent.name}?`}
+            policyVersion={pendingConsent.policyVersion}
+            busy={moduleBusy}
+            onAccept={() => void setModuleEnabled(pendingConsent.module, true)}
+            onCancel={() => setPending(null)}
+          >
+            <p>{pendingConsent.consent}</p>
+          </ConsentDialog>
+        )}
+        {moduleError && (
+          <p role="alert" class="settings__error">
+            {moduleError}
+          </p>
+        )}
+        <p role="status" class="settings__status">
+          {moduleStatus}
+        </p>
+      </section>
+
       <section class="settings__section" aria-labelledby="ajustes-excluir">
         <h2 id="ajustes-excluir">Excluir dados</h2>
         <p class="muted">A exclusão não pode ser desfeita. Faça um backup antes, se quiser guardar algo.</p>
         <div class="settings__delete">
-          {(['water', 'medication', 'training'] as const).map((target) => (
+          {DELETE_ORDER.map((target) => (
             <button key={target} type="button" class="btn" disabled={deleteBusy} onClick={() => askDelete(target)}>
               Excluir dados de {DELETE_LABEL[target]}
             </button>
@@ -511,7 +669,7 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
             title={pendingDelete === 'all' ? 'Excluir todos os dados?' : `Excluir os dados de ${DELETE_LABEL[pendingDelete]}?`}
             message={
               pendingDelete === 'all'
-                ? 'Apaga água, remédios, treino, preferências e a chave deste aparelho. O app volta ao início.'
+                ? 'Apaga água, remédios, treino, alimentação, foco, ciclo, balanço, XP, preferências e a chave deste aparelho. O app volta ao início.'
                 : 'Apaga planos e registros deste módulo. Os outros módulos não mudam.'
             }
             confirmLabel={pendingDelete === 'all' ? 'Sim, excluir tudo' : 'Sim, excluir'}

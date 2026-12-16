@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
+import type { DataNeed } from '../../domain/energy-calibration';
+import { validSeconds, type FocusSession } from '../../domain/focus';
 import type { MedicationLogStatus } from '../../domain/medication';
 import { expandPlan } from '../../domain/recurrence';
 import { deviceTimeZone, localToUtc, utcToLocalDate } from '../../domain/time';
 import { buildTodayView, type TimelineItem, type TodayView } from '../../domain/today';
 import type { LocalDate, Occurrence } from '../../domain/types';
+import { dataNeedText } from '../data-need-text';
 import type { ScreenProps } from '../tabs';
 
 interface TodayScreenProps extends ScreenProps {
   /** Leva à aba Treino. Sem ele, "Abrir treino" não navega. */
   onOpenTraining?: () => void;
+  /** Leva à aba Foco. Sem ele, "Abrir Foco" não navega. */
+  onOpenFocus?: () => void;
 }
 
 /** Fim aberto para buscar registros por `recordedAtUtc` (a dose pode ser marcada a qualquer hora). */
@@ -19,6 +24,38 @@ interface Loaded {
   date: LocalDate;
   view: TodayView;
   suggestedWaterMl?: number;
+  extras: Extras;
+}
+
+/** Resumos do corte 2 (H14/D-E4), fora da linha do tempo. */
+interface Extras {
+  focusSession?: FocusSession;
+  /** Kcal informadas hoje; ausente se não houver refeição hoje. */
+  intakeKcal?: number;
+  /** Nível atual; ausente sem nenhum XP. */
+  level?: number;
+  /** Primeiro pedido de dados do Balanço (só com o módulo ligado). */
+  firstNeed?: DataNeed;
+}
+
+/** Cada resumo é independente: uma falha não esconde os outros nem a linha do tempo. */
+async function loadExtras(data: DataLayer, date: LocalDate): Promise<Extras> {
+  const safe = <T,>(p: Promise<T>): Promise<T | undefined> => p.catch(() => undefined);
+  const [focusSession, totals, xp, firstNeed] = await Promise.all([
+    safe(data.focus.getOpenSession()),
+    safe(data.nutrition.totalsBetween(date, date)),
+    safe(data.xp.summary(date)),
+    safe(
+      (async () => ((await data.energy.isEnabled()) ? (await data.energy.calibration(date)).needs[0] : undefined))(),
+    ),
+  ]);
+  const extras: Extras = {};
+  if (focusSession) extras.focusSession = focusSession;
+  const today = totals?.[date];
+  if (today) extras.intakeKcal = Math.round(today.energyMilliKcal / 1000);
+  if (xp && xp.level.totalXp > 0) extras.level = xp.level.level;
+  if (firstNeed) extras.firstNeed = firstNeed;
+  return extras;
 }
 
 async function loadToday(data: DataLayer): Promise<Loaded> {
@@ -34,6 +71,7 @@ async function loadToday(data: DataLayer): Promise<Loaded> {
     data.medication.logsBetween(dayStartUtc, FAR_FUTURE_UTC),
     data.training.nextOccurrence(date),
   ]);
+  const extras = await loadExtras(data, date);
 
   const waterOccurrences = waterConfig?.plan.enabled ? expandPlan(waterConfig.plan, date, date) : [];
   const medicationOccurrences = medications
@@ -44,7 +82,9 @@ async function loadToday(data: DataLayer): Promise<Loaded> {
     { date, nowUtc, waterOccurrences, waterLogs, medicationOccurrences, medicationLogs, nextTraining },
     waterConfig?.settings.dailyGoalMl,
   );
-  return waterConfig ? { date, view, suggestedWaterMl: waterConfig.settings.suggestedAmountMl } : { date, view };
+  return waterConfig
+    ? { date, view, extras, suggestedWaterMl: waterConfig.settings.suggestedAmountMl }
+    : { date, view, extras };
 }
 
 const ANSWER_LABEL: Record<MedicationLogStatus, string> = {
@@ -59,8 +99,53 @@ function formatDate(date: LocalDate): string {
   return DATE_FMT.format(new Date(`${date}T12:00:00.000Z`));
 }
 
+const INT_FMT = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+
+/** mm:ss, ou h:mm:ss a partir de 1 hora. */
+function formatElapsed(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/** Relógio que avança a cada segundo enquanto `running`; limpa o intervalo ao parar/desmontar. */
+function useNow(running: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    if (!running) return undefined;
+    const handle = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(handle);
+  }, [running]);
+  return now;
+}
+
+function FocusInProgress({ session, onOpen }: { session: FocusSession; onOpen: () => void }) {
+  const now = useNow(session.status === 'active');
+  const elapsed = formatElapsed(validSeconds(session, new Date(now).toISOString()));
+  return (
+    <section class="card today__focus" aria-labelledby="hoje-foco-titulo">
+      <h2 id="hoje-foco-titulo" class="card__title">Foco em andamento</h2>
+      <p>
+        {session.activityNameSnapshot}
+        {session.status === 'paused' && <span class="muted"> (pausado)</span>}
+      </p>
+      <p role="timer" aria-live="off" aria-label={`Tempo válido de ${session.activityNameSnapshot}`}>
+        {elapsed}
+      </p>
+      <div class="card__actions">
+        <button type="button" class="btn btn--primary" onClick={onOpen}>
+          Abrir Foco
+        </button>
+      </div>
+    </section>
+  );
+}
+
 /** Linha do tempo do dia (H6), com ação rápida em cada item. Abrir a tela não grava nada. */
-export function TodayScreen({ data, onOpenTraining }: TodayScreenProps) {
+export function TodayScreen({ data, onOpenTraining, onOpenFocus }: TodayScreenProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -122,7 +207,7 @@ export function TodayScreen({ data, onOpenTraining }: TodayScreenProps) {
     );
   }
 
-  const { view, date, suggestedWaterMl } = loaded;
+  const { view, date, suggestedWaterMl, extras } = loaded;
 
   function renderItem(item: TimelineItem) {
     if (item.kind === 'training') {
@@ -217,6 +302,28 @@ export function TodayScreen({ data, onOpenTraining }: TodayScreenProps) {
           {view.waterTotalMl} ml{view.waterGoalMl !== undefined && ` de ${view.waterGoalMl} ml`}
         </span>
       </p>
+
+      {extras.intakeKcal !== undefined && (
+        <p class="summary">
+          <span class="summary__label">Ingestão informada hoje</span>
+          <span class="summary__value">{INT_FMT.format(extras.intakeKcal)} kcal</span>
+        </p>
+      )}
+
+      {extras.level !== undefined && (
+        <p class="summary">
+          <span class="summary__label">Nível {extras.level}</span>
+        </p>
+      )}
+
+      {extras.focusSession && <FocusInProgress session={extras.focusSession} onOpen={() => onOpenFocus?.()} />}
+
+      {extras.firstNeed && (
+        <section class="card today__need" aria-labelledby="hoje-estimativa-titulo">
+          <h2 id="hoje-estimativa-titulo" class="card__title">Para melhorar a estimativa</h2>
+          <p>{dataNeedText(extras.firstNeed)}</p>
+        </section>
+      )}
 
       {error && <p role="alert" class="notice">{error}</p>}
 
