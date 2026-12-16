@@ -77,7 +77,8 @@ export interface CalibratedResult extends CalibrationBase {
   weightSlopeKgPerDay: number;
   /**
    * Gasto observado. A faixa combina a incerteza de ρ (RHO_KCAL_PER_KG) com o
-   * ruído da inclinação (± t·EP, t de Student 95% para n − 2 graus de liberdade).
+   * ruído da inclinação (± t·EP, t de Student 95% para n − 2 graus de liberdade,
+   * EP inflado pela autocorrelação lag-1 dos resíduos; ver `autocorrelationInflation`).
    */
   observedKcal: KcalRange & { point: number };
   /** Multiplicador final aplicado à fórmula: w·k + (1 − w). */
@@ -139,9 +140,48 @@ const STUDENT_T_95 = [
 /** Aproximação normal acima de 30 graus de liberdade. */
 const STUDENT_T_95_LARGE = 1.96;
 
-/** Quantil t de Student bicaudal 95% para `df` graus de liberdade (df ≥ 1). */
+/** Quantil t de Student bicaudal 95% para `df` graus de liberdade (df ≥ 1; senão lança). */
 export function studentT95(df: number): number {
+  if (!Number.isFinite(df) || df < 1) throw new RangeError(`studentT95: graus de liberdade inválidos (${df}); exige gl ≥ 1.`);
   return STUDENT_T_95[Math.floor(df) - 1] ?? STUDENT_T_95_LARGE;
+}
+
+/** Mínimo de pesagens para estimar a autocorrelação lag-1 dos resíduos. */
+const MIN_POINTS_FOR_AUTOCORRELATION = 6;
+/** Teto de ρ₁: acima disso a inflação explode (ρ₁ = 0,9 ⇒ ×√19 ≈ 4,36). */
+const MAX_LAG1_AUTOCORRELATION = 0.9;
+
+/**
+ * Fator que multiplica o erro padrão OLS da inclinação quando os resíduos têm
+ * ruído autocorrelacionado (água/glicogênio fazem pesagens vizinhas errarem
+ * para o mesmo lado). Modela o ruído como AR(1) e usa o ajuste de n efetivo:
+ *
+ *   n_ef = n · (1 − ρ₁) / (1 + ρ₁)  ⇒  EP_ajustado = EP_OLS · sqrt((1 + ρ₁) / (1 − ρ₁))
+ *
+ * com ρ₁ = Σ eₜ·eₜ₋₁ / Σ eₜ² (resíduos em ordem de data). Fonte: aproximação
+ * clássica de tamanho de amostra efetivo para séries AR(1) (Bayley & Hammersley,
+ * 1946; Wilks, "Statistical Methods in the Atmospheric Sciences", seção sobre
+ * "effective sample size"; Bretherton et al., J. Climate 12, 1999).
+ * Pesagens com espaçamento irregular são tratadas como consecutivas (lag-1 em
+ * ordem de data). Só com n ≥ 6; ρ₁ limitado a [0; 0,9] (ρ₁ negativo nunca estreita
+ * a faixa). Os graus de liberdade do t continuam n − 2.
+ */
+function autocorrelationInflation(points: readonly { x: number; y: number }[], slope: number): number {
+  if (points.length < MIN_POINTS_FOR_AUTOCORRELATION) return 1;
+  const ordered = [...points].sort((a, b) => a.x - b.x);
+  const mx = mean(ordered.map((p) => p.x));
+  const my = mean(ordered.map((p) => p.y));
+  const residuals = ordered.map((p) => p.y - (my + slope * (p.x - mx)));
+  let num = 0;
+  let den = 0;
+  residuals.forEach((e, i) => {
+    den += e * e;
+    const prev = residuals[i - 1];
+    if (prev !== undefined) num += e * prev;
+  });
+  if (den === 0) return 1;
+  const rho1 = clamp(num / den, 0, MAX_LAG1_AUTOCORRELATION);
+  return Math.sqrt((1 + rho1) / (1 - rho1));
 }
 
 const RECENT_DAYS = 7;
@@ -201,11 +241,25 @@ function weighInSpanDays(weighed: readonly CalibrationDay[]): number {
   return Math.max(...ns) - Math.min(...ns);
 }
 
+export interface CalibrateOptions {
+  /**
+   * Perfil completo (altura, ano de nascimento, sexo e nível de atividade) em
+   * algum dia da janela. Quando informado, substitui a inferência pela presença
+   * de `formulaKcal`, que depende também de haver peso.
+   */
+  profileComplete?: boolean;
+}
+
 /**
- * Calibração da janela que termina em `today` (inclusive). O perfil é
- * considerado completo quando algum dia da janela tem `formulaKcal`.
+ * Calibração da janela que termina em `today` (inclusive). Sem
+ * `options.profileComplete`, o perfil é considerado completo quando algum dia
+ * da janela tem `formulaKcal`.
  */
-export function calibrate(days: readonly CalibrationDay[], today: LocalDate): CalibrationResult {
+export function calibrate(
+  days: readonly CalibrationDay[],
+  today: LocalDate,
+  options: CalibrateOptions = {},
+): CalibrationResult {
   const window = inLastDays(normalize(days), today, CALIBRATION_WINDOW_DAYS);
   const valid = window.filter(isValid);
   const weighed = window.filter(hasWeight);
@@ -215,7 +269,7 @@ export function calibrate(days: readonly CalibrationDay[], today: LocalDate): Ca
   const base = {
     validDays: valid.length,
     weighIns: weighed.length,
-    needs: dataNeeds(days, today, windowFormulas.length > 0),
+    needs: dataNeeds(days, today, options.profileComplete ?? windowFormulas.length > 0),
     modelVersion: MODEL_VERSION,
   };
 
@@ -230,7 +284,7 @@ export function calibrate(days: readonly CalibrationDay[], today: LocalDate): Ca
 
   const points = weighed.map((d) => ({ x: localDateToDayNumber(d.date), y: d.weightKg }));
   const { slope, slopeStandardError: se } = linearFit(points);
-  const slopeMargin = studentT95(points.length - 2) * se;
+  const slopeMargin = studentT95(points.length - 2) * se * autocorrelationInflation(points, slope);
   const intake = mean(valid.map((d) => d.intakeKcal));
   const observedAt = (s: number, rho: number) => intake - s * rho;
   // O observado é bilinear em (inclinação, ρ): os extremos estão nos cantos.

@@ -37,6 +37,18 @@ export interface EnergyTraining {
   energy: TrainingSessionEnergy;
 }
 
+/**
+ * Detalhamento de um treino CONCLUÍDO em dia sem peso vigente: sem peso não há
+ * kcal, mas trabalho, descanso e volume independem dele.
+ */
+export interface EnergyTrainingBreakdown {
+  sessionId: string;
+  workSeconds: number;
+  restSeconds: number;
+  /** Σ carga × repetições das séries de trabalho, em gramas·rep. */
+  volumeGramReps: number;
+}
+
 /** Um dia do histórico de 7/30 dias (H15). */
 export interface EnergyDay {
   localDate: LocalDate;
@@ -48,8 +60,16 @@ export interface EnergyDay {
   balance: DailyBalance;
   /** Peso registrado NAQUELE dia (para o gráfico), se houver; vários no dia = o último. */
   weightKg?: number;
-  /** Treinos concluídos cujo início cai neste dia local, do mais cedo ao mais tarde. */
+  /**
+   * Treinos concluídos cujo início cai neste dia local, do mais cedo ao mais tarde.
+   * Vazio quando não há peso vigente (sem peso não há kcal): ver `trainingsWithoutKcal`.
+   */
   trainings: EnergyTraining[];
+  /**
+   * Só em dia sem peso vigente e com treino concluído: o detalhamento (trabalho,
+   * descanso, volume) dos treinos do dia, na mesma ordem, sem kcal.
+   */
+  trainingsWithoutKcal?: EnergyTrainingBreakdown[];
 }
 
 /** O que vai cifrado no `payloadEnc` do perfil. */
@@ -182,18 +202,26 @@ export class EnergyRepository {
   /**
    * Calibração adaptativa (D-E2/D-E4): `calibrate()` sobre os 28 dias que terminam
    * em `today`. `formulaKcal` = ponto médio do gasto da fórmula sempre que o perfil
-   * permite calcular (mesmo em dia não marcado como completo).
+   * permite calcular (mesmo em dia não marcado como completo). O perfil conta como
+   * completo quando o perfil vigente em algum dia da janela tem altura, ano de
+   * nascimento, sexo e nível de atividade — independente de haver pesagem.
    */
   async calibration(today: LocalDate): Promise<CalibrationResult> {
+    if (!isLocalDate(today)) throw new Error('Data inválida.');
     const from = dayNumberToLocalDate(localDateToDayNumber(today) - (CALIBRATION_WINDOW_DAYS - 1));
-    const days = (await this.range(from, today)).map((d): CalibrationDay => {
+    const ctx = await this.loadContext(from, today);
+    let profileComplete = false;
+    for (let n = localDateToDayNumber(from); n <= localDateToDayNumber(today) && !profileComplete; n++) {
+      profileComplete = isProfileComplete(profileAt(ctx.profiles, dayNumberToLocalDate(n)));
+    }
+    const days = this.computeRange(ctx, from, today).map((d): CalibrationDay => {
       const day: CalibrationDay = { date: d.localDate, complete: d.intakeComplete };
       if (d.intakeKcal !== undefined) day.intakeKcal = d.intakeKcal;
       if (d.estimate.ok) day.formulaKcal = (d.estimate.expenditure.min + d.estimate.expenditure.max) / 2;
       if (d.weightKg !== undefined) day.weightKg = d.weightKg;
       return day;
     });
-    return calibrate(days, today);
+    return calibrate(days, today, { profileComplete });
   }
 
   // ---- internos -----------------------------------------------------------------
@@ -229,7 +257,10 @@ export class EnergyRepository {
   /** Dias [from, to] calculados a partir de uma única leitura do banco. */
   private async range(from: LocalDate, to: LocalDate): Promise<EnergyDay[]> {
     if (!isLocalDate(from) || !isLocalDate(to)) throw new Error('Data inválida.');
-    const ctx = await this.loadContext(from, to);
+    return this.computeRange(await this.loadContext(from, to), from, to);
+  }
+
+  private computeRange(ctx: DayContext, from: LocalDate, to: LocalDate): EnergyDay[] {
     const out: EnergyDay[] = [];
     for (let n = localDateToDayNumber(from); n <= localDateToDayNumber(to); n++) {
       out.push(this.computeDay(ctx, dayNumberToLocalDate(n)));
@@ -314,20 +345,25 @@ export class EnergyRepository {
     const intakeKcal = ctx.intakeKcalByDate.get(date);
 
     const trainings: EnergyTraining[] = [];
-    if (current) {
+    const trainingsWithoutKcal: EnergyTrainingBreakdown[] = [];
+    const todays = ctx.sessions.filter((s) => s.localDate === date);
+    if (todays.length > 0) {
       const bestE1rm = this.bestE1rmUntil(ctx, date);
-      for (const { session, localDate, sets } of ctx.sessions) {
-        if (localDate !== date) continue;
-        trainings.push({
-          sessionId: session.id,
-          energy: trainingSessionEnergy({
-            sets: sets.map(toSetForEnergy),
-            secondsPerRepByExercise: ctx.secondsPerRep,
-            plannedRestSecondsByExercise: plannedRest(ctx.plans.get(session.planId), session.dayId),
-            bestE1rmGramsByExercise: bestE1rm,
-            weightKg: current.weightGrams / 1000,
-          }),
+      for (const { session, sets } of todays) {
+        const energy = trainingSessionEnergy({
+          sets: sets.map(toSetForEnergy),
+          secondsPerRepByExercise: ctx.secondsPerRep,
+          plannedRestSecondsByExercise: plannedRest(ctx.plans.get(session.planId), session.dayId),
+          bestE1rmGramsByExercise: bestE1rm,
+          // Sem peso vigente, as kcal são descartadas; trabalho, descanso e volume não dependem do peso.
+          weightKg: current ? current.weightGrams / 1000 : 1,
         });
+        if (current) {
+          trainings.push({ sessionId: session.id, energy });
+        } else {
+          const { workSeconds, restSeconds, volumeGramReps } = energy;
+          trainingsWithoutKcal.push({ sessionId: session.id, workSeconds, restSeconds, volumeGramReps });
+        }
       }
     }
 
@@ -348,6 +384,7 @@ export class EnergyRepository {
     };
     if (intakeKcal !== undefined) day.intakeKcal = intakeKcal;
     if (weighedToday) day.weightKg = weighedToday.weightGrams / 1000;
+    if (trainingsWithoutKcal.length > 0) day.trainingsWithoutKcal = trainingsWithoutKcal;
     return day;
   }
 
@@ -370,6 +407,17 @@ export class EnergyRepository {
   }
 }
 
+/** Altura, ano de nascimento, sexo e nível de atividade: o que a fórmula pede além do peso. */
+function isProfileComplete(profile: EnergyProfile | undefined): boolean {
+  return (
+    profile !== undefined &&
+    profile.heightCm !== undefined &&
+    profile.birthYear !== undefined &&
+    profile.sex !== undefined &&
+    profile.activityLevel !== undefined
+  );
+}
+
 function toSetForEnergy(set: SetLog): SetForEnergy {
   const out: SetForEnergy = { exerciseId: set.exerciseId, isWarmup: set.isWarmup, loggedAtUtc: set.loggedAtUtc };
   if (set.reps !== undefined) out.reps = set.reps;
@@ -379,7 +427,12 @@ function toSetForEnergy(set: SetLog): SetForEnergy {
   return out;
 }
 
-/** Descanso planejado por exercício no dia do plano da sessão. */
+/**
+ * Descanso planejado por exercício no dia do plano da sessão. Vem do plano ATUAL:
+ * a sessão guarda só o número da revisão (`planRevisionSnapshot`), não o descanso
+ * daquela revisão, e os planos são sobrescritos ao editar. Editar o descanso do
+ * plano recalcula o gasto dos treinos antigos.
+ */
 function plannedRest(plan: TrainingPlan | undefined, dayId: string): Record<string, number | undefined> {
   const day = plan?.days.find((d) => d.id === dayId);
   return Object.fromEntries((day?.exercises ?? []).map((e) => [e.exerciseId, e.restSeconds]));
