@@ -6,7 +6,7 @@ import { buildIcs, GENERIC_REMINDER_TEXT, scheduleFingerprint, type IcsSource } 
 import type { LocalTime, ModuleType, RecurrencePlan, RecurrenceRule } from '../../domain/types';
 import { waterWindowTimes } from '../../domain/water';
 import { SettingsConfirm } from '../components/settings-confirm';
-import { deliverFile } from '../share';
+import { deliverFile, type DeliveryResult } from '../share';
 import type { ScreenProps } from '../tabs';
 import './settings.css';
 
@@ -52,6 +52,22 @@ const IMPORT_ERROR: Record<BackupErrorReason, string> = {
   invalid_format: 'Este arquivo não é um backup válido. Seus dados atuais não mudaram.',
 };
 const IMPORT_GENERIC_ERROR = 'Não foi possível importar o backup. Seus dados atuais não mudaram.';
+
+/** Depois de quantos dias sem backup a tela sugere fazer um novo. */
+export const BACKUP_REMINDER_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Lembrete neutro de backup: sem backup ou backup com mais de 30 dias. */
+export function backupReminder(lastBackupAtUtc: string | undefined, nowMs: number = Date.now()): string | null {
+  if (lastBackupAtUtc === undefined) {
+    return 'Que tal salvar um backup? Se o aparelho for trocado ou o app for apagado, ele é a forma de recuperar seus dados.';
+  }
+  const last = Date.parse(lastBackupAtUtc);
+  if (Number.isNaN(last) || nowMs - last > BACKUP_REMINDER_DAYS * DAY_MS) {
+    return 'Faz tempo que você não salva um backup. Se quiser, gere um novo abaixo e guarde no Drive ou em Arquivos.';
+  }
+  return null;
+}
 
 const DATE_FMT = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
@@ -106,6 +122,7 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
+  const [pendingShare, setPendingShare] = useState<File | null>(null);
 
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importPassword, setImportPassword] = useState('');
@@ -201,17 +218,35 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
     setExportBusy(true);
     try {
       const file = await data.backup.exportFile(exportPassword);
-      const result = await deliverFile(file);
-      if (result === 'canceled') return;
-      await data.profile.update({ lastBackupAtUtc: new Date().toISOString() });
-      await refresh();
       setExportPassword('');
       setExportRepeat('');
-      setExportStatus('Backup gerado. Guarde a senha: sem ela não é possível abrir o arquivo.');
+      await finishBackupDelivery(file, await deliverFile(file, { retryOnGesture: true }));
     } catch {
       setExportError('Não foi possível gerar o backup. Tente de novo.');
     } finally {
       setExportBusy(false);
+    }
+  }
+
+  async function finishBackupDelivery(file: File, result: DeliveryResult): Promise<void> {
+    if (result === 'needs_gesture') {
+      setPendingShare(file);
+      setExportStatus('Backup pronto. Toque em "Compartilhar backup" para escolher onde salvar.');
+      return;
+    }
+    setPendingShare(null);
+    if (result === 'canceled') return;
+    await data.profile.update({ lastBackupAtUtc: new Date().toISOString() });
+    await refresh();
+    setExportStatus('Backup gerado. Guarde a senha: sem ela não é possível abrir o arquivo.');
+  }
+
+  async function sharePendingBackup(): Promise<void> {
+    if (!pendingShare) return;
+    try {
+      await finishBackupDelivery(pendingShare, await deliverFile(pendingShare));
+    } catch {
+      setExportError('Não foi possível compartilhar o backup. Tente de novo.');
     }
   }
 
@@ -276,6 +311,7 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
   const alarmLabel = (name: string) => (state.showDetails ? name : GENERIC_REMINDER_TEXT);
   const alarmTimes = state.medications.filter((m) => m.times.length > 0);
   const pendingDelete = pending?.kind === 'delete' ? pending.target : null;
+  const reminder = backupReminder(state.lastBackupAtUtc);
 
   return (
     <section aria-labelledby="ajustes-titulo" class="settings">
@@ -358,6 +394,7 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
             ? `Último backup: ${DATE_FMT.format(new Date(state.lastBackupAtUtc))}.`
             : 'Você ainda não fez backup. Os dados ficam só neste aparelho.'}
         </p>
+        {reminder && <p class="notice">{reminder}</p>}
 
         <form class="settings__form" onSubmit={(e) => void exportBackup(e)} noValidate>
           <h3>Exportar</h3>
@@ -396,6 +433,11 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
           <button type="submit" class="btn btn--primary" disabled={exportBusy}>
             Exportar backup
           </button>
+          {pendingShare && (
+            <button type="button" class="btn" onClick={() => void sharePendingBackup()}>
+              Compartilhar backup
+            </button>
+          )}
           <p role="status" class="settings__status">
             {exportBusy ? 'Gerando backup… isso pode levar alguns segundos.' : exportStatus}
           </p>
