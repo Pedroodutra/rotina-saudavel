@@ -6,7 +6,12 @@ import { VitePWA } from 'vite-plugin-pwa';
 // todo o build. registerType 'prompt' = a nova versão só é ativada quando a
 // pessoa tocar em "Atualizar" (H1); o registro fica em src/pwa/register-sw.ts.
 // Sem runtime caching: o app não faz requisições para fora da própria origem.
+// BASE_PATH permite publicar num subcaminho (ex.: GitHub Pages em /rotina-saudavel/).
+// Sem a variável, o app fica na raiz (Cloudflare Pages, Netlify, testes e e2e).
+const base = process.env.BASE_PATH ?? '/';
+
 export default defineConfig({
+  base,
   // manifest.json em dist/.vite/ é lido por scripts/check-bundle.mjs.
   build: { manifest: true },
   plugins: [
@@ -22,8 +27,8 @@ export default defineConfig({
         description:
           'Água, remédios, treino, alimentação, foco, ciclo (opcional), XP/nível e balanço energético estimado (opcional) — 100% offline, dados só no aparelho.',
         lang: 'pt-BR',
-        start_url: '/',
-        scope: '/',
+        start_url: base,
+        scope: base,
         display: 'standalone',
         background_color: '#ffffff',
         theme_color: '#2f7d5b',
@@ -37,7 +42,7 @@ export default defineConfig({
       workbox: {
         // manifest.webmanifest entra automaticamente pelo plugin.
         globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
-        navigateFallback: '/index.html',
+        navigateFallback: `${base}index.html`,
         cleanupOutdatedCaches: true,
       },
     }),
