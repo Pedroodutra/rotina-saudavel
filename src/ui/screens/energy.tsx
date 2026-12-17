@@ -19,10 +19,10 @@ import {
   K_BOUNDS,
   calibratedRange,
   type CalibrationResult,
-  type DataNeed,
 } from '../../domain/energy-calibration';
 import { deviceTimeZone, isLocalDate, localToUtc, utcToLocalDate } from '../../domain/time';
 import type { LocalDate } from '../../domain/types';
+import { dataNeedText, shortDate } from '../data-need-text';
 import { formatMilli, parseDecimalMilli } from '../components/food-form';
 import { TrendChart, type TrendSeries } from '../components/trend-chart';
 import type { ScreenProps } from '../tabs';
@@ -50,6 +50,18 @@ function decimal(n: number): string {
   return decimalFormat.format(n);
 }
 
+const fixed2Format = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** "0,90", "0,95": fatores da conta, sempre com duas casas. */
+function fixed2(n: number): string {
+  return fixed2Format.format(n);
+}
+
+/** Margem relativa de uma faixa: (max − min) / 2 / ponto (mesma regra de `calibratedRange`). */
+function relativeMargin(range: { min: number; max: number; point: number }): number {
+  return range.point > 0 ? (range.max - range.min) / 2 / range.point : 0;
+}
+
 /** "±10%" a partir de uma margem relativa (0,1). */
 function percentMargin(relative: number): string {
   return `±${int(relative * 100)}%`;
@@ -68,20 +80,9 @@ function duration(seconds: number): string {
   return s === 0 ? `${min} min` : `${min} min ${s} s`;
 }
 
-function shortDate(date: LocalDate): string {
-  const [, m, d] = date.split('-');
-  return `${d}/${m}`;
-}
-
 function longDate(date: LocalDate): string {
   const [y, m, d] = date.split('-');
   return `${d}/${m}/${y}`;
-}
-
-function datesList(dates: readonly LocalDate[]): string {
-  const parts = dates.map(shortDate);
-  if (parts.length <= 1) return parts.join('');
-  return `${parts.slice(0, -1).join(', ')} e ${parts[parts.length - 1]}`;
 }
 
 function todayLocal(): LocalDate {
@@ -114,28 +115,6 @@ const MISSING_LABELS: Record<MissingInput, string> = {
   sex: 'Sexo usado na fórmula',
   activityLevel: 'Nível de atividade do dia a dia',
 };
-
-/** Texto neutro, sem cobrança, para cada dado útil à calibração. */
-function needText(need: DataNeed): string {
-  switch (need.kind) {
-    case 'complete_profile':
-      return 'Complete as medidas pessoais para a fórmula servir de ponto de partida.';
-    case 'weigh_in':
-      return `Registre o peso ${need.missingThisWeek} ${need.missingThisWeek === 1 ? 'vez' : 'vezes'} esta semana.`;
-    case 'mark_days_complete':
-      return `Marque se as refeições de ${datesList(need.pendingDates)} estão completas (botão "dia completo" em Alimentação).`;
-    case 'more_valid_days':
-      return need.remaining === 1
-        ? 'Falta 1 dia válido (com o dia completo marcado) para a primeira calibração.'
-        : `Faltam ${need.remaining} dias válidos (com o dia completo marcado) para a primeira calibração.`;
-    case 'more_weigh_ins':
-      return need.remaining === 1
-        ? 'Falta 1 pesagem nos últimos 28 dias.'
-        : `Faltam ${need.remaining} pesagens nos últimos 28 dias.`;
-    case 'spread_weigh_ins':
-      return `Distribua as pesagens por mais ${need.daysRemaining} ${need.daysRemaining === 1 ? 'dia' : 'dias'}, para a primeira e a última ficarem mais afastadas.`;
-  }
-}
 
 // ---------- carga ----------
 
@@ -568,7 +547,7 @@ function TrainingsSection({ day }: { day: EnergyDay }) {
   const items =
     day.trainings.length > 0
       ? day.trainings.map((t) => ({ id: t.sessionId, breakdown: t.energy, kcal: kcalRange(t.energy.kcal) }))
-      : withoutKcal.map((t) => ({ id: t.sessionId, breakdown: t, kcal: 'aparece depois do primeiro peso registrado' }));
+      : withoutKcal.map((t) => ({ id: t.sessionId, breakdown: t, kcal: '—' }));
   return (
     <section class="energy__block" aria-labelledby="balanco-treinos">
       <h2 id="balanco-treinos" class="section-title">
@@ -623,7 +602,7 @@ function CalibrationSection({ day, calibration }: { day: EnergyDay; calibration:
         {calibration.status === 'calibrated' && (
           <>
             <div>
-              <dt>Gasto observado (média de {CALIBRATION_WINDOW_DAYS} dias)</dt>
+              <dt>Gasto observado (média dos dias válidos dos últimos {CALIBRATION_WINDOW_DAYS} dias)</dt>
               <dd>{kcalRange(calibration.observedKcal)}, faixa aproximada</dd>
             </div>
             <div>
@@ -656,11 +635,10 @@ function CalibrationSection({ day, calibration }: { day: EnergyDay; calibration:
             mesma grandeza.
           </p>
           <p class="muted">
-            {`Conta: calibrado = fórmula × (w·k + 1 − w) = fórmula × ${decimal(calibration.multiplier)}, com k limitado entre ${decimal(K_BOUNDS.min)} e ${decimal(K_BOUNDS.max)}`}
-            {formula &&
-              ` (${kcalRange({ min: formula.min * calibration.multiplier, max: formula.max * calibration.multiplier })} só com o multiplicador)`}
-            ; a margem mistura a da fórmula e a do observado, pesadas por w, e só encolhe quando o observado é mais
-            estreito.
+            {`Conta: calibrado = fórmula de hoje × (w·k + 1 − w) = fórmula × ${fixed2(calibration.multiplier)}, com k = ${fixed2(calibration.k)} (limitado entre ${decimal(K_BOUNDS.min)} e ${decimal(K_BOUNDS.max)}).`}
+            {calibrated &&
+              formula &&
+              ` A margem de ${percentMargin(calibrated.relativeMargin)} mistura a da fórmula (${percentMargin(relativeMargin(formula))}) e a do observado (${percentMargin(relativeMargin(calibration.observedKcal))}), pesadas por w = ${int(calibration.w * 100)}%; ela só fica mais estreita quando o observado é mais estreito que a fórmula.`}
           </p>
           {calibrated?.kLimited && (
             <p class="energy__note">
@@ -679,7 +657,7 @@ function CalibrationSection({ day, calibration }: { day: EnergyDay; calibration:
           </h3>
           <ul class="energy__list" aria-labelledby="balanco-melhorar">
             {calibration.needs.map((need) => (
-              <li key={need.kind}>{needText(need)}</li>
+              <li key={need.kind}>{dataNeedText(need)}</li>
             ))}
           </ul>
         </>

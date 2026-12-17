@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDataLayer, type DataLayer } from '../../data';
 import { RotinaDB } from '../../data/db';
 import { ENERGY_MODEL_VERSION, type EnergyProfile } from '../../domain/energy';
-import type { CalibratedResult, DataNeed, InsufficientCalibration } from '../../domain/energy-calibration';
+import {
+  calibratedRange,
+  type CalibratedResult,
+  type DataNeed,
+  type InsufficientCalibration,
+} from '../../domain/energy-calibration';
 import { deviceTimeZone, localToUtc } from '../../domain/time';
 import type { IsoUtc, LocalDate } from '../../domain/types';
 import type { SetLog, WorkoutSession } from '../../domain/training/types';
@@ -547,8 +552,11 @@ describe('EnergyScreen — painel de calibração', () => {
     expect(texto).toMatch(num(1812));
     expect(texto).toMatch(num(2247));
     expect(texto).toMatch(/gasto calibrado/i);
-    expect(texto).toMatch(num(dia.estimate.expenditure.min * 0.95));
-    expect(texto).toMatch(num(dia.estimate.expenditure.max * 0.95));
+    // atualizado na revisão T-113 v3: faixa calibrada = calibratedRange
+    const { min: fMin, max: fMax } = dia.estimate.expenditure;
+    const calibrada = calibratedRange({ min: fMin, max: fMax, point: (fMin + fMax) / 2 }, CALIBRADO);
+    expect(texto).toMatch(num(calibrada.min));
+    expect(texto).toMatch(num(calibrada.max));
     expect(texto).toMatch(/confiança \(w\)/i);
     expect(texto).toMatch(/50\s?%/);
     expect(texto).toMatch(/dias válidos\D*20/i);

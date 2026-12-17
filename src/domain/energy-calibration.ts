@@ -395,6 +395,9 @@ export function calibratedRange(formula: PointRange, cal: CalibrationResult): Ca
     };
   }
   const w = clamp(cal.w, 0, 1);
+  // A faixa do observado é assimétrica (vem de ρ entre 5.500 e 9.500 kcal/kg);
+  // aqui ela é reduzida a uma meia-largura média, (max − min) / 2 / ponto — uma
+  // simplificação aceitável porque a tela a apresenta como "faixa aproximada".
   const observedRel = relativeMarginOf(cal.observedKcal) ?? formulaRel;
   const relativeMargin = clamp((1 - w) * formulaRel + w * observedRel, 0, 1);
   const point = formula.point * cal.multiplier;

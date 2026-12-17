@@ -3,11 +3,11 @@ import type { LocalDate } from '../domain/types';
 
 /**
  * Textos neutros (sem cobrança) dos pedidos de dados da calibração (D-E4).
- * Cópia de `needText` de `screens/energy.tsx`, usada pelo Hoje.
- * TODO: unificar — energy.tsx deve passar a importar daqui.
+ * Fonte única, usada pelo Hoje e pelo Balanço (`screens/energy.tsx`).
  */
 
-function shortDate(date: LocalDate): string {
+/** "16/12" a partir de "2026-12-16". */
+export function shortDate(date: LocalDate): string {
   const [, m, d] = date.split('-');
   return `${d}/${m}`;
 }

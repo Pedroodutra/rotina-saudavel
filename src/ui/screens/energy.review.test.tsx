@@ -201,7 +201,7 @@ describe('Calibração — faixa calibrada com margem própria', () => {
     await waitFor(() => expect(secaoCal.textContent).toMatch(/gasto observado/i));
     const texto = secaoCal.textContent ?? '';
     expect(texto).toMatch(/fórmula \(hoje\)/i);
-    expect(texto).toMatch(/observado \(média de 28 dias\)/i);
+    expect(texto).toMatch(/observado \(média dos dias válidos dos últimos 28 dias\)/i);
     expect(texto).toMatch(/faixa aproximada/i);
     expect(document.body.textContent).not.toMatch(/\bIC\b|95\s?%|intervalo de confiança/i);
   });
