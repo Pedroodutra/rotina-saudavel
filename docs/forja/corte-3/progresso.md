@@ -17,6 +17,10 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 | T-313 Execução (dados) | aprovada | 1 | descanso real no gasto |
 | T-318 Refeições com horário (dados) | aprovada | 1 | |
 | T-322 SW injectManifest | aprovada | 1 | BASE_PATH conferido, prompt mantido |
+| T-305 Catálogo sob demanda | aprovada | 1 | chunk TACO 12,7 KB gzip, precacheado |
+| T-311 Assistente (tela) | aprovada | 2 | limites 1–20 séries, 1–100 reps, 1–600 s |
+| T-315 Pesagem com condição | aprovada | 2 | teto do descanso; `dataNeeds` só com comparáveis |
+| T-319 Resumo do dia | aprovada | 2 | remédio respondido sai de "Faltam" |
 
 ## Testes alterados depois do RED (decisões do maestro)
 
@@ -35,3 +39,9 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 - T-329: gravar `setupStatus` na mesma transação do `enableWithMeasures` (evita consentimento duplicado).
 - T-320: validar quantidade > 0 dos itens planejados e no máximo 3 lembretes.
 - T-311: não deixar o mesmo exercício duas vezes no mesmo treino.
+
+## Sugestões da Sentinela (onda 3)
+
+- Descanso mínimo do assistente é 1 s (bi-set com 0 s não é possível); rever se o Pedro pedir.
+- Duas pesagens no mesmo dia em condições diferentes: só a última entra na calibração.
+- `energy.ts:413`: descanso planejado do exercício NaN sem campos na série ainda vira NaN.
