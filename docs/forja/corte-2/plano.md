@@ -414,3 +414,5 @@ Pedro pediu que (a) o gasto do treino use **todas as variáveis** (séries, repe
 | T-110 | + botão "dia completo" na Alimentação. |
 | T-113 | + painel de calibração (fórmula, observado, calibrado, confiança `w`, dados usados) e lista de `dataNeeds`; detalhamento do treino (trabalho, descanso, volume, kcal). |
 | T-114 | + Hoje mostra o primeiro item de `dataNeeds`, se houver. |
+
+**D-E5. Margem do gasto calibrado (decidido na revisão da T-113).** `calibratedRange` combina as margens relativas: `(1−w)·margem da fórmula + w·margem do observado`, com centro em `fórmula × (w·k + 1 − w)`. A margem só encolhe com `w` quando o observado é mais estreito que a fórmula. Isso ajusta a frase da H15 ("a margem diminui conforme w aumenta"), e precisa do aceite do Pedro no PR.
