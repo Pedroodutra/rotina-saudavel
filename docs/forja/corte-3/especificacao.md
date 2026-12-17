@@ -24,20 +24,20 @@ Aceite: Dado um app novo, quando preencho as 5 medidas e toco "Ligar o Balanço"
 ## H18. Assistente de criação de treino
 
 - Quando não há plano de treino, a aba Treino abre o assistente em vez de uma tela vazia. Hoje também mostra um atalho para ele.
-- Os passos:
-  1. **Divisão**: Corpo inteiro, AB (superior/inferior), ABC, ABCD, ABCDE, Push/Pull/Legs.
-  2. **Quantas vezes por semana** (2 a 7) e **quais dias** (seg…dom). O app sugere dias espaçados, e a pessoa pode trocar.
-  3. **Cada dia (A, B, C…)**: o app já preenche os grupos musculares da divisão. No ABC, por exemplo: A = peito e tríceps, B = costas e bíceps, C = pernas e ombros. A pessoa pode trocar os grupos com toques.
-  4. **Exercícios de cada dia**: o app sugere de 4 a 6 exercícios do catálogo para os grupos escolhidos, cada um com séries, repetições e descanso padrão (ex.: 3 × 10, 90 s). A pessoa troca um exercício por outro do mesmo grupo, remove, acrescenta pela busca e ajusta séries, repetições e descanso.
-  5. **Confirmação**: um resumo do que foi escolhido, com "Criar treino". Não há campo novo para digitar.
+- Os passos (na ordem pedida pelo Pedro):
+  1. **Quantas vezes por semana** (2 a 7) e **quais dias** (seg…dom). Exemplo: 5 vezes, de segunda a sexta.
+  2. **Divisão**: quantos treinos diferentes (A; AB; ABC; ABCD; ABCDE). Os treinos se revezam nos dias marcados. Com ABC em 5 dias, a sequência fica A, B, C, A, B, e na semana seguinte continua de onde parou (a fila de treino que já existe).
+  3. **Cada treino (A, B, C…)**: a pessoa escolhe **os grupamentos** daquele treino. Pode marcar um atalho amplo, **Superiores** (peito, costas, ombros, bíceps, tríceps) ou **Inferiores** (quadríceps, posteriores, glúteos, panturrilha), ou marcar grupos específicos. Abdômen é um grupo à parte.
+  4. **Exercícios do treino**: a lista mostra **só os exercícios dos grupamentos escolhidos**, separados por grupo, com busca e filtro de equipamento. A pessoa toca para incluir, e cada exercício entra com séries, repetições e descanso padrão (ex.: 3 × 10, 90 s), que podem ser ajustados. Um botão "Sugerir" preenche 1 ou 2 exercícios por grupo para quem não quer escolher.
+  5. **Confirmação**: um resumo de cada treino com os dias da semana, e o botão "Criar treino". Nenhum campo novo para digitar.
 - Os valores padrão são um ponto de partida genérico e aparecem como "padrão, ajuste como quiser". Não são prescrição.
 - O treino criado é um plano normal: dá para editar depois, como hoje.
 
-Aceite: Dado nenhum plano, quando escolho ABC, 3 vezes (seg/qua/sex) e confirmo as sugestões sem mudar nada, então tenho um plano com 3 dias e exercícios do catálogo, e a fila começa no dia A.
+Aceite: Dado nenhum plano, quando marco 5 vezes (seg a sex), escolho ABC, no A marco Peito e Tríceps e a lista mostra só exercícios de peito e tríceps, e confirmo, então tenho um plano com A, B e C em seg–sex, e a fila começa no A.
 
 ## H19. Catálogo de exercícios ampliado
 
-- O catálogo passa de 12 para **cerca de 100 exercícios**. Eles cobrem peito, costas, ombros, bíceps, tríceps, pernas (quadríceps, posteriores, glúteos, panturrilha) e abdômen, com variações de equipamento (peso livre, máquina, cabo, peso do corpo, elástico).
+- O catálogo passa de 12 para **cerca de 120 exercícios**, com muitas opções tanto para superiores quanto para inferiores. Eles cobrem peito, costas, ombros, bíceps, tríceps, pernas (quadríceps, posteriores, glúteos, panturrilha) e abdômen, com variações de equipamento (peso livre, máquina, cabo, peso do corpo, elástico).
 - Cada exercício tem nome, instrução curta escrita para este app (texto original, sem copiar bases de terceiros), grupo principal, equipamento, tipo de registro (carga × reps, reps, tempo), incremento de carga e segundos por repetição.
 - Busca e filtro por grupo e equipamento. Criar exercício próprio continua possível como opção secundária.
 - Os exercícios novos entram para quem já tem o app sem duplicar (ids estáveis, mesmo mecanismo do `ensureCatalog`).
