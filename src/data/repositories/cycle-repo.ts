@@ -90,6 +90,33 @@ export class CycleRepository {
     return { id, ...payload, createdAtUtc };
   }
 
+  /**
+   * Regrava um registro removido (o "Desfazer") com o mesmo `id` e o mesmo `createdAtUtc`.
+   * Só grava se o id não existir: restaurar nunca sobrescreve um registro vivo.
+   * `nowUtc` fica na assinatura para manter o padrão dos repositórios; a data de criação é a original.
+   */
+  async restore(entry: CycleEntry, _nowUtc: IsoUtc): Promise<CycleEntry> {
+    if (!(await this.isEnabled())) throw new Error('O módulo Ciclo está desligado: ligue-o antes de restaurar.');
+
+    const payload = toPayload(entry);
+    const restored: CycleEntry = { id: entry.id, ...payload, createdAtUtc: entry.createdAtUtc };
+    const validation = validateCycleEntry(restored);
+    if (!validation.ok) throw new Error(`Registro do ciclo inválido: ${validation.errors.join(' ')}`);
+    if (typeof entry.id !== 'string' || entry.id === '' || typeof entry.createdAtUtc !== 'string') {
+      throw new Error('Registro do ciclo inválido: falta o id ou a data de criação.');
+    }
+
+    // A cifra (WebCrypto) roda antes da transação: await externo dentro dela a encerraria.
+    const payloadEnc = await sealJson(this.cipher, payload);
+
+    await this.db.transaction('rw', this.db.cycleEntries, async () => {
+      if (await this.db.cycleEntries.get(entry.id)) throw new Error('Registro do ciclo já existe: nada foi restaurado.');
+      await this.db.cycleEntries.add({ id: entry.id, createdAtUtc: entry.createdAtUtc, payloadEnc });
+    });
+
+    return restored;
+  }
+
   async remove(entryId: string): Promise<void> {
     await this.db.cycleEntries.delete(entryId);
   }

@@ -4,8 +4,7 @@ import { MAX_BACKUP_FILE_CHARS } from '../../data/backup-service';
 import { buildAlarmLink, IOS_SHORTCUT_NAME, type AlarmPlatform } from '../../domain/alarm';
 import { BackupError, type BackupErrorReason } from '../../domain/backup';
 import { buildIcs, GENERIC_REMINDER_TEXT, scheduleFingerprint, type IcsSource } from '../../domain/ics';
-import { CYCLE_CONSENT_VERSION } from '../../domain/cycle';
-import { ENERGY_CONSENT_VERSION } from '../../domain/energy';
+import { CONSENT_TEXTS } from '../../domain/consent';
 import type { DataModule, LocalTime, RecurrencePlan, RecurrenceRule } from '../../domain/types';
 import { waterWindowTimes } from '../../domain/water';
 import { ConsentDialog } from '../components/consent-dialog';
@@ -70,7 +69,10 @@ const DELETE_LABEL: Record<DeleteTarget, string> = {
 };
 const DELETE_ORDER: readonly DataModule[] = ['water', 'medication', 'training', 'nutrition', 'focus', 'cycle', 'energy'];
 
-/** Explicação curta e texto de consentimento de cada módulo opcional (H12, H15). */
+/**
+ * Explicação curta de cada módulo opcional (H12, H15). O texto de consentimento e a
+ * versão vêm do domínio (`CONSENT_TEXTS`), para o texto mostrado ser sempre o da versão gravada.
+ */
 const OPTIONAL_MODULES: ReadonlyArray<{
   module: OptionalModule;
   name: string;
@@ -83,20 +85,40 @@ const OPTIONAL_MODULES: ReadonlyArray<{
     name: 'Ciclo',
     summary:
       'Registro descritivo do ciclo menstrual: início do sangramento, sintomas, energia e observações. Não prevê ovulação nem fase e não recomenda nada.',
-    consent:
-      'O Ciclo guarda, cifrados neste aparelho, o início do sangramento, os sintomas escolhidos, a energia (1 a 5) e observações livres. Ele só descreve o que você registrar: não prevê ovulação nem fase, não muda o treino e não recomenda nada. Você pode desligar quando quiser, e excluir os dados em "Excluir dados".',
-    policyVersion: CYCLE_CONSENT_VERSION,
+    consent: CONSENT_TEXTS.cycle.text,
+    policyVersion: CONSENT_TEXTS.cycle.policyVersion,
   },
   {
     module: 'energy',
     name: 'Balanço',
     summary:
       'Gasto e balanço energético calculados a partir das suas medidas, refeições e treinos. É sempre uma estimativa, mostrada como faixa, com fonte, premissas e margem de erro.',
-    consent:
-      'O Balanço usa peso, altura, ano de nascimento e sexo usado na fórmula, cifrados neste aparelho, junto com as refeições e os treinos registrados, para calcular uma estimativa do gasto e do balanço do dia. A estimativa tem margem de erro: o app não prevê perda de peso e não recomenda déficit, meta ou piso calórico. Você pode desligar quando quiser, e excluir os dados em "Excluir dados".',
-    policyVersion: ENERGY_CONSENT_VERSION,
+    consent: CONSENT_TEXTS.energy.text,
+    policyVersion: CONSENT_TEXTS.energy.policyVersion,
   },
 ];
+
+const MODULE_FLAG: Record<OptionalModule, 'cycleEnabled' | 'energyEnabled'> = {
+  cycle: 'cycleEnabled',
+  energy: 'energyEnabled',
+};
+const REFRESH_FAILED = 'mas não foi possível atualizar a tela.';
+
+/** id do botão Ligar/Desligar de cada módulo opcional (o foco volta para ele). */
+function toggleButtonId(module: OptionalModule): string {
+  return `ajustes-modulo-${module}-botao`;
+}
+
+const DELETE_MODULE_MESSAGE = 'Apaga planos e registros deste módulo. Os outros módulos não mudam.';
+const DELETE_OPTIONAL_MESSAGE =
+  'Apaga os registros deste módulo e o consentimento dado ao ligar, e o módulo fica desligado. Para usar de novo, ligue e aceite outra vez. Os outros módulos não mudam.';
+
+function deleteMessage(target: DeleteTarget): string {
+  if (target === 'all') {
+    return 'Apaga água, remédios, treino, alimentação, foco, ciclo, balanço, XP, preferências e a chave deste aparelho. O app volta ao início.';
+  }
+  return target === 'cycle' || target === 'energy' ? DELETE_OPTIONAL_MESSAGE : DELETE_MODULE_MESSAGE;
+}
 
 const IMPORT_ERROR: Record<BackupErrorReason, string> = {
   wrong_password_or_tampered: 'Senha errada ou arquivo alterado. Seus dados atuais não mudaram.',
@@ -193,6 +215,8 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
   const [moduleStatus, setModuleStatus] = useState<string | null>(null);
   const [moduleError, setModuleError] = useState<string | null>(null);
   const [moduleBusy, setModuleBusy] = useState(false);
+  /** Depois de ligar/desligar, o foco vai para o novo botão do módulo (WCAG 2.4.3). */
+  const [focusToggle, setFocusToggle] = useState<OptionalModule | null>(null);
 
   const [pending, setPending] = useState<Pending>(null);
 
@@ -213,6 +237,13 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
       active = false;
     };
   }, [data]);
+
+  // Só depois de renderizar o botão novo e com ele já habilitado.
+  useEffect(() => {
+    if (!focusToggle || moduleBusy) return;
+    setFocusToggle(null);
+    document.getElementById(toggleButtonId(focusToggle))?.focus();
+  }, [focusToggle, moduleBusy, loaded]);
 
   if (!loaded) {
     return (
@@ -361,11 +392,24 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
         return;
       }
       await data.deletion.deleteModule(target);
-      if (target === 'cycle' || target === 'energy') onModulesChanged?.();
-      await refresh();
-      setDeleteStatus(`Dados de ${DELETE_LABEL[target]} excluídos.`);
     } catch {
       setDeleteError('Não foi possível excluir os dados. Nada foi alterado.');
+      setDeleteBusy(false);
+      setPending(null);
+      return;
+    }
+    const done = `Dados de ${DELETE_LABEL[target]} excluídos`;
+    if (target === 'cycle' || target === 'energy') onModulesChanged?.();
+    try {
+      await refresh();
+      setDeleteStatus(`${done}.`);
+    } catch {
+      // A exclusão desliga o módulo opcional; a tela não pode continuar dizendo "ligado".
+      if (target === 'cycle' || target === 'energy') {
+        const flag = MODULE_FLAG[target];
+        setLoaded((prev) => (prev ? { ...prev, [flag]: false } : prev));
+      }
+      setDeleteError(`${done}, ${REFRESH_FAILED}`);
     } finally {
       setDeleteBusy(false);
       setPending(null);
@@ -381,12 +425,24 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
       const repo = module === 'cycle' ? data.cycle : data.energy;
       if (enabled) await repo.enable(new Date().toISOString());
       else await repo.disable();
-      setPending(null);
-      onModulesChanged?.();
-      await refresh();
-      setModuleStatus(enabled ? `${name} ligado.` : `${name} desligado. Os registros continuam guardados.`);
     } catch {
       setModuleError(`Não foi possível ${enabled ? 'ligar' : 'desligar'} o ${name}. Tente de novo.`);
+      setModuleBusy(false);
+      return;
+    }
+    // Deu certo: fecha o diálogo e, ao fim, o foco vai para o botão que trocou de rótulo.
+    setPending(null);
+    setFocusToggle(module);
+    onModulesChanged?.();
+    const done = enabled ? `${name} ligado` : `${name} desligado`;
+    try {
+      await refresh();
+      setModuleStatus(enabled ? `${done}.` : `${done}. Os registros continuam guardados.`);
+    } catch {
+      // A mudança foi gravada: a tela mostra o estado certo do módulo mesmo sem reler o resto.
+      const flag = MODULE_FLAG[module];
+      setLoaded((prev) => (prev ? { ...prev, [flag]: enabled } : prev));
+      setModuleError(`${done}, ${REFRESH_FAILED}`);
     } finally {
       setModuleBusy(false);
     }
@@ -611,6 +667,7 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
                   {enabled ? (
                     <button
                       type="button"
+                      id={toggleButtonId(module)}
                       class="btn"
                       disabled={moduleBusy}
                       aria-describedby={hintId}
@@ -619,7 +676,13 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
                       Desligar {name}
                     </button>
                   ) : (
-                    <button type="button" class="btn btn--primary" disabled={moduleBusy} onClick={() => askEnable(module)}>
+                    <button
+                      type="button"
+                      id={toggleButtonId(module)}
+                      class="btn btn--primary"
+                      disabled={moduleBusy}
+                      onClick={() => askEnable(module)}
+                    >
                       Ligar {name}
                     </button>
                   )}
@@ -634,6 +697,7 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
             title={`Ligar o ${pendingConsent.name}?`}
             policyVersion={pendingConsent.policyVersion}
             busy={moduleBusy}
+            returnFocus={!moduleBusy}
             onAccept={() => void setModuleEnabled(pendingConsent.module, true)}
             onCancel={() => setPending(null)}
           >
@@ -667,11 +731,7 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
           <SettingsConfirm
             id="confirmar-exclusao"
             title={pendingDelete === 'all' ? 'Excluir todos os dados?' : `Excluir os dados de ${DELETE_LABEL[pendingDelete]}?`}
-            message={
-              pendingDelete === 'all'
-                ? 'Apaga água, remédios, treino, alimentação, foco, ciclo, balanço, XP, preferências e a chave deste aparelho. O app volta ao início.'
-                : 'Apaga planos e registros deste módulo. Os outros módulos não mudam.'
-            }
+            message={deleteMessage(pendingDelete)}
             confirmLabel={pendingDelete === 'all' ? 'Sim, excluir tudo' : 'Sim, excluir'}
             busy={deleteBusy}
             onConfirm={() => void confirmDelete(pendingDelete)}

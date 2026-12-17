@@ -12,6 +12,15 @@ interface ConsentDialogProps {
   onAccept: () => void;
   onCancel: () => void;
   busy?: boolean;
+  /**
+   * Ao fechar, devolve o foco a quem abriu o diálogo? Padrão: sim (cancelar, Esc).
+   * Passe `false` quando a tela vai levar o foco a outro lugar (por exemplo, depois de
+   * aceitar, o botão "Ligar X" vira "Desligar X" e a tela foca o novo botão).
+   * Lido no momento em que o diálogo fecha.
+   */
+  returnFocus?: boolean;
+  /** Chamado depois que o diálogo fecha (já desmontado), com `true` se o foco voltou para quem abriu. */
+  onClosed?: (focusReturned: boolean) => void;
 }
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -21,15 +30,34 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
  * Modal: o foco vai para "Cancelar" (a opção que não muda nada), Tab fica preso no
  * diálogo, Esc cancela e, ao fechar, o foco volta para quem abriu.
  */
-export function ConsentDialog({ id, title, children, policyVersion, onAccept, onCancel, busy = false }: ConsentDialogProps) {
+export function ConsentDialog({
+  id,
+  title,
+  children,
+  policyVersion,
+  onAccept,
+  onCancel,
+  busy = false,
+  returnFocus = true,
+  onClosed,
+}: ConsentDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  // O fechamento lê a última versão destas props (o efeito abaixo roda uma vez só).
+  const closeRef = useRef({ returnFocus, onClosed });
+  closeRef.current = { returnFocus, onClosed };
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     cancelRef.current?.focus();
     return () => {
-      if (opener && opener.isConnected) opener.focus();
+      const { returnFocus: restore, onClosed: closed } = closeRef.current;
+      let returned = false;
+      if (restore && opener && opener.isConnected) {
+        opener.focus();
+        returned = document.activeElement === opener;
+      }
+      closed?.(returned);
     };
   }, []);
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
 import type { DataNeed } from '../../domain/energy-calibration';
-import { validSeconds, type FocusSession } from '../../domain/focus';
+import { needsExpiredConfirmation, validSeconds, type FocusSession } from '../../domain/focus';
 import type { MedicationLogStatus } from '../../domain/medication';
 import { expandPlan } from '../../domain/recurrence';
 import { deviceTimeZone, localToUtc, utcToLocalDate } from '../../domain/time';
@@ -36,20 +36,31 @@ interface Extras {
   level?: number;
   /** Primeiro pedido de dados do Balanço (só com o módulo ligado). */
   firstNeed?: DataNeed;
+  /** Resumos que não carregaram, na ordem da tela (cada um vira um texto discreto). */
+  failed: ExtraName[];
 }
+
+type ExtraName = 'Foco' | 'Alimentação' | 'XP' | 'Balanço';
 
 /** Cada resumo é independente: uma falha não esconde os outros nem a linha do tempo. */
 async function loadExtras(data: DataLayer, date: LocalDate): Promise<Extras> {
-  const safe = <T,>(p: Promise<T>): Promise<T | undefined> => p.catch(() => undefined);
+  const failed: ExtraName[] = [];
+  const safe = <T,>(name: ExtraName, p: Promise<T>): Promise<T | undefined> =>
+    p.catch(() => {
+      failed.push(name);
+      return undefined;
+    });
   const [focusSession, totals, xp, firstNeed] = await Promise.all([
-    safe(data.focus.getOpenSession()),
-    safe(data.nutrition.totalsBetween(date, date)),
-    safe(data.xp.summary(date)),
+    safe('Foco', data.focus.getOpenSession()),
+    safe('Alimentação', data.nutrition.totalsBetween(date, date)),
+    safe('XP', data.xp.summary(date)),
     safe(
+      'Balanço',
       (async () => ((await data.energy.isEnabled()) ? (await data.energy.calibration(date)).needs[0] : undefined))(),
     ),
   ]);
-  const extras: Extras = {};
+  const order: readonly ExtraName[] = ['Foco', 'Alimentação', 'XP', 'Balanço'];
+  const extras: Extras = { failed: order.filter((name) => failed.includes(name)) };
   if (focusSession) extras.focusSession = focusSession;
   const today = totals?.[date];
   if (today) extras.intakeKcal = Math.round(today.energyMilliKcal / 1000);
@@ -122,19 +133,32 @@ function useNow(running: boolean): number {
   return now;
 }
 
+/**
+ * Foco aberto. Ativo e ainda no horário-alvo: cronômetro. Já passou do alvo
+ * (`needsExpiredConfirmation`): "aguardando confirmação", sem contar tempo — quem
+ * decide o fim é a pessoa, na aba Foco.
+ */
 function FocusInProgress({ session, onOpen }: { session: FocusSession; onOpen: () => void }) {
-  const now = useNow(session.status === 'active');
-  const elapsed = formatElapsed(validSeconds(session, new Date(now).toISOString()));
+  // Recalculado a cada renderização (o relógio renderiza a cada segundo): ao vencer, o relógio para.
+  const expired = needsExpiredConfirmation(session, new Date().toISOString());
+  const now = useNow(session.status === 'active' && !expired);
+  const nowUtc = new Date(now).toISOString();
   return (
     <section class="card today__focus" aria-labelledby="hoje-foco-titulo">
-      <h2 id="hoje-foco-titulo" class="card__title">Foco em andamento</h2>
+      <h2 id="hoje-foco-titulo" class="card__title">
+        {expired ? 'Foco aguardando confirmação' : 'Foco em andamento'}
+      </h2>
       <p>
         {session.activityNameSnapshot}
         {session.status === 'paused' && <span class="muted"> (pausado)</span>}
       </p>
-      <p role="timer" aria-live="off" aria-label={`Tempo válido de ${session.activityNameSnapshot}`}>
-        {elapsed}
-      </p>
+      {expired ? (
+        <p class="muted">O tempo-alvo terminou. Abra o Foco para confirmar quando a sessão acabou.</p>
+      ) : (
+        <p role="timer" aria-live="off" aria-label={`Tempo válido de ${session.activityNameSnapshot}`}>
+          {formatElapsed(validSeconds(session, nowUtc))}
+        </p>
+      )}
       <div class="card__actions">
         <button type="button" class="btn btn--primary" onClick={onOpen}>
           Abrir Foco
@@ -324,6 +348,12 @@ export function TodayScreen({ data, onOpenTraining, onOpenFocus }: TodayScreenPr
           <p>{dataNeedText(extras.firstNeed)}</p>
         </section>
       )}
+
+      {extras.failed.map((name) => (
+        <p key={name} class="muted today__extra-error">
+          Não foi possível carregar o resumo de {name}.
+        </p>
+      ))}
 
       {error && <p role="alert" class="notice">{error}</p>}
 
