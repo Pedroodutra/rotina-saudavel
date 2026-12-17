@@ -21,6 +21,7 @@ import type { SetupStatus } from '../domain/setup';
 import type { WeighInPrompt } from '../domain/post-workout';
 import type { EvolutionPart } from '../domain/evolution';
 import type { TrainingCarryover } from '../domain/training/types';
+import type { RestClock } from '../domain/training/rest';
 import { backfillTrainingXp } from './xp-backfill';
 
 /**
@@ -92,7 +93,15 @@ export type MedicationLogRecord = Omit<MedicationLog, 'nameSnapshot' | 'instruct
   instructionsSnapshotEnc: EncryptedField;
 };
 
-export type RestTimerRecord = RestTimer & { id: string; sessionId: string; status: 'running' | 'completed' | 'canceled' };
+export type RestTimerRecord = RestTimer & {
+  id: string;
+  sessionId: string;
+  status: 'running' | 'completed' | 'canceled';
+  /** Corte 3 (H20): série que originou o descanso (`finishRest` grava o resumo nela). */
+  setLogId?: string;
+  /** Corte 3 (H20): relógio com pausas e acréscimos; `startedAtUtc`/`endsAtUtc` seguem coerentes. */
+  clock?: RestClock;
+};
 
 // ---- corte 2 (version 2) --------------------------------------------------
 

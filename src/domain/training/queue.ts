@@ -8,6 +8,15 @@ function occurrenceKeyOf(state: TrainingQueueState): string {
   return `${state.planId}#${state.advanceCount}`;
 }
 
+/** `advanceCount` gravado na chave da ocorrência (`<plano>#<n>`); `undefined` se a chave não tiver esse formato. */
+export function advanceCountOfKey(occurrenceKey: string): number | undefined {
+  const hash = occurrenceKey.lastIndexOf('#');
+  if (hash < 0) return undefined;
+  const digits = occurrenceKey.slice(hash + 1);
+  if (!/^\d+$/.test(digits)) return undefined;
+  return Number(digits);
+}
+
 /** Data de calendário pura (sem fuso): aritmética em UTC evita efeitos de horário de verão. */
 function parseLocalDate(date: LocalDate): Date {
   return new Date(`${date}T00:00:00.000Z`);

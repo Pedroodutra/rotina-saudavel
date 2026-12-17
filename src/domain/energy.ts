@@ -383,6 +383,8 @@ export interface SetForEnergy {
   rir?: number;
   isWarmup: boolean;
   loggedAtUtc: string;
+  /** Descanso medido depois desta série (corte 3, `finishRest`). Tem prioridade sobre o intervalo. */
+  restActualSeconds?: number;
 }
 
 /** Detalhamento do gasto de uma sessão de treino, por segmentos. */
@@ -414,8 +416,13 @@ function setIntensity(set: SetForEnergy, bestE1rmGrams: number | undefined): Tra
   return 'moderate';
 }
 
-/** Descanso real entre a série anterior e a atual, com o teto do descanso planejado da anterior. */
+/**
+ * Descanso entre a série anterior e a atual. Com o descanso medido gravado na anterior
+ * (`restActualSeconds`), usa ele sem teto; sem ele, o intervalo entre os registros com o
+ * teto do descanso planejado da anterior (corte 2).
+ */
 function restBetween(previous: SetForEnergy, current: SetForEnergy, currentWork: number, plannedRest: number | undefined): number {
+  if (previous.restActualSeconds !== undefined) return Math.max(0, previous.restActualSeconds);
   if (!previous.loggedAtUtc || !current.loggedAtUtc) return plannedRest ?? 0;
   const gapSeconds = (Date.parse(current.loggedAtUtc) - Date.parse(previous.loggedAtUtc)) / 1000;
   if (!Number.isFinite(gapSeconds)) return plannedRest ?? 0;
@@ -426,7 +433,8 @@ function restBetween(previous: SetForEnergy, current: SetForEnergy, currentWork:
 
 /**
  * Gasto de uma sessão por segmentos de trabalho e descanso (D-E1).
- * `plannedRestSeconds` por exercício limita o descanso real a 2× o planejado.
+ * `plannedRestSeconds` por exercício limita o descanso estimado pelo intervalo a 2× o
+ * planejado; o descanso medido (`restActualSeconds`) entra como está.
  */
 export function trainingSessionEnergy(input: {
   sets: readonly SetForEnergy[];
