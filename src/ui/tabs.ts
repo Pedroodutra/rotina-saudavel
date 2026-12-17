@@ -1,23 +1,21 @@
-import type { ComponentType } from 'preact';
 import type { DataLayer } from '../data';
-import { TodayScreen } from './screens/today';
-import { WaterScreen } from './screens/water';
-import { MedicationsScreen } from './screens/medications';
-import { TrainingScreen } from './screens/training';
-import { SettingsScreen } from './screens/settings';
 
 /** Props comuns de toda tela: a camada de dados é injetada (facilita testar). */
 export interface ScreenProps {
   data: DataLayer;
 }
 
-export type TabId = 'today' | 'water' | 'medications' | 'training' | 'settings';
+export type TabId = 'today' | 'training' | 'health' | 'focus' | 'profile';
 
-/** Registro de abas: cada tarefa de tela só edita o próprio arquivo em screens/. */
-export const TABS: ReadonlyArray<{ id: TabId; label: string; Screen: ComponentType<ScreenProps> }> = [
-  { id: 'today', label: 'Hoje', Screen: TodayScreen },
-  { id: 'water', label: 'Água', Screen: WaterScreen },
-  { id: 'medications', label: 'Remédios', Screen: MedicationsScreen },
-  { id: 'training', label: 'Treino', Screen: TrainingScreen },
-  { id: 'settings', label: 'Ajustes', Screen: SettingsScreen },
+/**
+ * Registro de abas do corte 2 (D12): 5 abas, com Saúde e Perfil como hubs segmentados.
+ * Quem cada aba renderiza fica na casca (`app.tsx`), porque os hubs recebem o segmento
+ * lembrado e Hoje recebe os atalhos para outras abas.
+ */
+export const TABS: ReadonlyArray<{ id: TabId; label: string }> = [
+  { id: 'today', label: 'Hoje' },
+  { id: 'training', label: 'Treino' },
+  { id: 'health', label: 'Saúde' },
+  { id: 'focus', label: 'Foco' },
+  { id: 'profile', label: 'Perfil' },
 ];

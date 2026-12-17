@@ -1,6 +1,6 @@
 import { expect, test, type Request } from '@playwright/test';
 
-const TABS = ['Hoje', 'Água', 'Remédios', 'Treino', 'Ajustes'] as const;
+const TABS = ['Hoje', 'Treino', 'Saúde', 'Foco', 'Perfil'] as const;
 
 /** Só localhost (o vite preview) é permitido; qualquer outro host é vazamento. */
 function isExternal(req: Request): boolean {
@@ -61,7 +61,8 @@ test('H1: depois de aberto uma vez, o app funciona inteiro em modo avião', asyn
   }
 
   // 5) Registro de água offline (configura a janela e usa o registro rápido).
-  await nav.getByRole('button', { name: 'Água', exact: true }).click();
+  await nav.getByRole('button', { name: 'Saúde', exact: true }).click();
+  await page.getByRole('group', { name: 'Saúde' }).getByRole('button', { name: 'Água', exact: true }).click();
   await page.getByRole('button', { name: 'Salvar' }).click();
   await expect(page.getByText('Configuração salva.')).toBeVisible();
   await page.getByRole('button', { name: 'Registrar 250 ml' }).click();
@@ -70,7 +71,8 @@ test('H1: depois de aberto uma vez, o app funciona inteiro em modo avião', asyn
 
   // O registro sobrevive a mais uma recarga offline.
   await page.reload();
-  await nav.getByRole('button', { name: 'Água', exact: true }).click();
+  await nav.getByRole('button', { name: 'Saúde', exact: true }).click();
+  await page.getByRole('group', { name: 'Saúde' }).getByRole('button', { name: 'Água', exact: true }).click();
   await expect(page.locator('.summary__value')).toContainText('250 ml');
 
   // 6) Zero rede: nada para fora de localhost em nenhum momento, e nada após a

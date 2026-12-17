@@ -1,6 +1,6 @@
 /**
  * Controle segmentado acessível (botões com `aria-pressed`, alvos ≥ 44 px),
- * usado pelos hubs Saúde e Perfil.
+ * usado pelos hubs Saúde e Perfil. É controlado: quem guarda o valor é o pai.
  */
 export interface Segment<T extends string> {
   id: T;
@@ -14,7 +14,20 @@ interface SegmentedProps<T extends string> {
   onChange: (id: T) => void;
 }
 
-export function Segmented<T extends string>({ label, segments: _segments, value: _value, onChange: _onChange }: SegmentedProps<T>) {
-  // SCAFFOLD: substituir em T-115
-  return <div role="group" aria-label={label} />;
+export function Segmented<T extends string>({ label, segments, value, onChange }: SegmentedProps<T>) {
+  return (
+    <div class="segmented" role="group" aria-label={label}>
+      {segments.map((s) => (
+        <button
+          key={s.id}
+          type="button"
+          class="segmented__option"
+          aria-pressed={s.id === value ? 'true' : 'false'}
+          onClick={() => onChange(s.id)}
+        >
+          {s.label}
+        </button>
+      ))}
+    </div>
+  );
 }
