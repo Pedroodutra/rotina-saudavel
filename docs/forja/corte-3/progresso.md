@@ -11,6 +11,12 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 | T-309 Exercícios ampliados | aprovada | 1 | 108 novos, 120 no total |
 | T-312 Execução (domínio) | aprovada | 1 | |
 | T-317 Refeições com horário e .ics | aprovada | 1 | 3 VALARM (15/5/0) |
+| T-304 Medidas caseiras | aprovada | 1 | ~200 alimentos + 15 grupos, tudo aproximado |
+| T-308 Cadastro inicial (tela) | aprovada | 1 | consentimento explícito |
+| T-310 Assistente de treino (domínio) | aprovada | 1 | |
+| T-313 Execução (dados) | aprovada | 1 | descanso real no gasto |
+| T-318 Refeições com horário (dados) | aprovada | 1 | |
+| T-322 SW injectManifest | aprovada | 1 | BASE_PATH conferido, prompt mantido |
 
 ## Testes alterados depois do RED (decisões do maestro)
 
@@ -21,3 +27,11 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 - T-313/T-314: não oferecer como destino de extra um treino que já tem o mesmo exercício (senão as séries contam duas vezes).
 - T-319/T-321: refeição adiada mostra o horário novo (`dueAtUtc`), não o do plano.
 - T-328: se "apagar tudo" falhar só na fila de eventos, a tela oferece "tentar de novo".
+
+## Sugestões da Sentinela (onda 2)
+
+- T-314/T-315: limitar o descanso real no gasto a `min(real, max(2 × (planejado + acréscimos), 300 s))` (esquecer o cronômetro 40 min inflava ~26 kcal).
+- T-314: "Registrar série" chama `finishRest` antes de `startRestAfterSet`; "mudar o valor" na 1ª série vira padrão da sessão; validar `plannedSeconds` inteiro > 0.
+- T-329: gravar `setupStatus` na mesma transação do `enableWithMeasures` (evita consentimento duplicado).
+- T-320: validar quantidade > 0 dos itens planejados e no máximo 3 lembretes.
+- T-311: não deixar o mesmo exercício duas vezes no mesmo treino.
