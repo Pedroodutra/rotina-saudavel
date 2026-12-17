@@ -1,0 +1,14 @@
+/* Cadastro inicial (T-308). Reaproveita health.css (form, field) e nutrition.css (field__error). */
+.setup { display: grid; gap: 12px; }
+.setup__progress { margin: 16px 0 0; }
+.setup__title { margin: 0; font-size: 1.25rem; }
+.setup__title:focus { outline: none; }
+.setup__title:focus-visible { outline: 2px solid var(--cor-primaria); outline-offset: 4px; }
+.setup__options { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.setup__option {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px;
+  border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-fundo);
+  font-weight: 400;
+}
+.setup__option input { width: auto; min-height: auto; }
+.setup__points { margin: 0; padding-left: 1.25rem; display: grid; gap: 4px; }

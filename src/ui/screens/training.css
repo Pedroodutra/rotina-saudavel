@@ -40,6 +40,18 @@ fieldset.card { margin: 0; }
 .rest-timer__value { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .rest-timer__status { flex-basis: 100%; margin: 0; font-weight: 600; color: var(--cor-primaria); }
 .rest-timer__status:empty { display: none; }
+/* H20: controles do descanso com alvos de toque grandes (48 px). */
+.rest-timer__actions, .rest-timer__restart { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.rest-timer__actions .btn, .rest-timer__restart .btn { min-height: 48px; min-width: 6rem; }
+.rest-timer__restart .field { flex: 1 1 12rem; }
+.rest-timer__restart .field input { min-height: 48px; }
+.rest-timer__error { flex-basis: 100%; margin: 0; }
+.set-logger__tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 4px; }
+.set-logger--done { border-color: var(--cor-primaria); }
+.carryover { display: grid; gap: 12px; margin: 16px 0; }
+.carryover__title { margin: 0; }
+.carryover__form { display: grid; gap: 12px; }
+.carryover__form p { margin: 0; }
 
 .training-confirm__backdrop {
   position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
@@ -49,3 +61,56 @@ fieldset.card { margin: 0; }
   width: 100%; max-width: 28rem; padding: 20px; border-radius: var(--raio);
   background: var(--cor-fundo); border: 1px solid var(--cor-borda);
 }
+
+/* Assistente de treino e seletor de exercícios (T-311). Alvos de toque de pelo menos 44 px. */
+.wizard { display: grid; gap: 12px; margin: 16px 0; }
+.wizard__progress { margin: 0; }
+.wizard__title { margin: 0; }
+.wizard__title:focus, .training__next h2:focus { outline: none; }
+.wizard__title:focus-visible, .training__next h2:focus-visible { outline: 2px solid var(--cor-primaria); outline-offset: 4px; }
+.wizard__form { display: grid; gap: 16px; }
+.wizard__options { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.wizard__options legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+.wizard__options--grid { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+.wizard__options--grid legend, .wizard__options--grid .field__hint { grid-column: 1 / -1; }
+.wizard__option, .picker__item {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px;
+  border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-fundo);
+  font-weight: 400; cursor: pointer;
+}
+.wizard__option input, .picker__item input { width: 22px; height: 22px; min-height: 0; flex: none; }
+.wizard__shortcuts, .wizard__suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wizard__shortcuts .btn[aria-pressed='true'] { background: var(--cor-primaria-suave); border-color: var(--cor-primaria); }
+.wizard__suggest p { margin: 0; }
+.wizard__chosen, .wizard__exercise { display: grid; gap: 8px; }
+.wizard__exercise legend { font-weight: 700; padding: 0 4px; }
+.wizard__numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.wizard__summary ul { margin: 0; padding-left: 1.25rem; }
+
+.picker { display: grid; gap: 12px; }
+.picker__filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 8px; }
+.picker__group { display: grid; gap: 8px; }
+.picker__group-title { margin: 8px 0 0; }
+.picker__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+
+/* H24: fim do treino (região, não diálogo). Alvos de toque de 48 px. */
+.post-workout { display: grid; gap: 12px; margin: 16px 0; }
+.post-workout__title { margin: 0; }
+.post-workout__form { display: grid; gap: 12px; }
+.post-workout__group { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.post-workout__legend { font-weight: 700; padding: 0; margin-bottom: 4px; }
+.post-workout__shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr)); gap: 8px; }
+.post-workout .btn, .post-workout .field input { min-height: 48px; }
+.post-workout__custom { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.post-workout__conditions { display: flex; flex-wrap: wrap; gap: 4px 0; }
+.post-workout__condition { min-height: 48px; font-weight: 400; }
+
+/* Refeições do horário durante o treino (H23). */
+.meal-adjust { display: grid; gap: 8px; margin: 12px 0; }
+.meal-adjust .btn { min-height: 48px; }
+.meal-adjust__region { display: grid; gap: 12px; }
+.meal-adjust__title { margin: 0; }
+.meal-adjust__meal { display: grid; gap: 4px; }
+.meal-adjust__name { margin: 0; }
+.meal-adjust__meal .card__actions { margin-top: 4px; }
+.meal-adjust__status { margin: 0; }

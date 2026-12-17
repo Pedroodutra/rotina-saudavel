@@ -10,7 +10,8 @@ export interface Segment<T extends string> {
 interface SegmentedProps<T extends string> {
   label: string;
   segments: ReadonlyArray<Segment<T>>;
-  value: T;
+  /** `null`: nenhum segmento escolhido (outra vista ocupa o lugar, como a Evolução). */
+  value: T | null;
   onChange: (id: T) => void;
 }
 

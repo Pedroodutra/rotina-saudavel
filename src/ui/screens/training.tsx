@@ -1,21 +1,38 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
+import type { WeightCondition } from '../../domain/energy';
+import { DEFAULT_WEIGH_IN_PROMPT, shouldAskWeighIn } from '../../domain/post-workout';
 import { deviceTimeZone, utcToLocalDate } from '../../domain/time';
-import { startRestTimer as createRestTimer } from '../../domain/training/sets';
+import {
+  addRest,
+  pauseRest,
+  restartRest,
+  resumeRest,
+  startRest,
+  type RestClock,
+} from '../../domain/training/rest';
+import { carryoverTargets, exerciseProgress, type ExerciseProgress } from '../../domain/training/session-progress';
 import type {
   ExerciseDefinition,
+  PlanExercise,
   RestTimer as RestTimerData,
   SetLog,
   TrackingMode,
+  TrainingCarryover,
+  TrainingDay,
   TrainingOccurrence,
   TrainingPlan,
   WorkoutSession,
 } from '../../domain/training/types';
 import type { LocalDate } from '../../domain/types';
+import { CarryoverPanel } from '../components/carryover-panel';
+import { MealAdjust } from '../components/meal-adjust';
 import { PlanBuilder } from '../components/plan-builder';
-import { RestTimer } from '../components/rest-timer';
+import { PostWorkout } from '../components/post-workout';
+import { RestTimer, type RestTimerControls } from '../components/rest-timer';
 import { SetLogger, type SetEntry } from '../components/set-logger';
 import { TrainingConfirm } from '../components/training-confirm';
+import { TrainingWizard } from '../components/training-wizard';
 import type { ScreenProps } from '../tabs';
 import './training.css';
 
@@ -29,6 +46,10 @@ interface Loaded {
   occurrence: TrainingOccurrence | null;
   session?: WorkoutSession;
   timer?: RestTimerData;
+  /** Relógio do descanso em andamento (H20); sem ele, um timer antigo só é mostrado. */
+  clock?: RestClock;
+  /** Extras deste ciclo no treino da sessão (H20). */
+  extras: TrainingCarryover[];
   history: Record<string, SetLog[]>;
 }
 
@@ -41,20 +62,50 @@ async function loadTraining(data: DataLayer): Promise<Loaded> {
     training.getActivePlan(),
     training.nextOccurrence(today),
   ]);
-  const loaded: Loaded = { today, exercises, occurrence, history: {} };
+  const loaded: Loaded = { today, exercises, occurrence, extras: [], history: {} };
   if (plan) loaded.plan = plan;
   if (!occurrence) return loaded;
 
   const session = await training.getInProgressSession(occurrence.occurrenceKey);
   if (!session) return loaded;
   loaded.session = session;
-  const timer = await training.getRunningRestTimerFor(session.id);
+  const [timer, clock, extras] = await Promise.all([
+    training.getRunningRestTimerFor(session.id),
+    training.getRunningRestClock(session.id),
+    training.extrasFor(occurrence),
+  ]);
   if (timer) loaded.timer = timer;
+  if (clock) loaded.clock = clock;
+  loaded.extras = extras;
   const day = plan?.days.find((d) => d.id === session.dayId);
-  for (const { exerciseId } of day?.exercises ?? []) {
+  for (const { exerciseId } of [...(day?.exercises ?? []), ...extras]) {
     loaded.history[exerciseId] ??= await training.historyFor(exerciseId, HISTORY_LIMIT);
   }
   return loaded;
+}
+
+/** Timer antigo (só início e fim) como relógio, para ser mostrado sem controles. */
+function clockOfTimer(timer: RestTimerData): RestClock {
+  const seconds = Math.max(0, Math.round((Date.parse(timer.endsAtUtc) - Date.parse(timer.startedAtUtc)) / 1000));
+  return startRest(timer.startedAtUtc, seconds);
+}
+
+/** "Iniciar treino A"; um rótulo que já diz "Treino B" vira "Iniciar Treino B". */
+function startLabel(dayLabel: string): string {
+  return /^treino\b/i.test(dayLabel) ? `Iniciar ${dayLabel}` : `Iniciar treino ${dayLabel}`;
+}
+
+/** Exercício da sessão: do plano do dia ou extra deste ciclo. */
+interface SessionItem {
+  planExercise: PlanExercise;
+  progress: ExerciseProgress;
+}
+
+/** Pergunta "Você não fez: …" depois de concluir (H20). */
+interface CarryoverPrompt {
+  sessionId: string;
+  missing: Array<{ exercise: PlanExercise; name: string }>;
+  targets: TrainingDay[];
 }
 
 const TRACKING_LABEL: Record<TrackingMode, string> = {
@@ -151,17 +202,37 @@ function ExerciseForm({ onSave, onCancel, busy }: { onSave: (e: ExerciseDefiniti
   );
 }
 
+/** "Você se pesou hoje?" só quando o Balanço está ligado e o ajuste pede (H24). */
+async function askWeighInNow(data: DataLayer, today: LocalDate): Promise<boolean> {
+  const [energyEnabled, profile] = await Promise.all([data.energy.isEnabled(), data.profile.get()]);
+  const prompt = profile?.weighInPrompt ?? DEFAULT_WEIGH_IN_PROMPT;
+  // O histórico de peso só é lido (e decifrado) quando a regra precisa da última pesagem.
+  const weights = energyEnabled && prompt === 'weekly' ? await data.energy.listWeights() : [];
+  const lastWeighInDate = weights.map((w) => w.localDate).sort().at(-1);
+  return shouldAskWeighIn({ prompt, energyEnabled, lastWeighInDate, today });
+}
+
+interface TrainingScreenProps extends ScreenProps {
+  /** H24: depois de concluir, a região "Fim do treino" (água e pesagem). Sem ela, a tela fica como antes. */
+  postWorkout?: boolean;
+}
+
 /** Tela de Treino (H5): próxima sessão da fila, registro de séries, descanso e catálogo. */
-export function TrainingScreen({ data }: ScreenProps) {
+export function TrainingScreen({ data, postWorkout = false }: TrainingScreenProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [building, setBuilding] = useState(false);
   const [creatingExercise, setCreatingExercise] = useState(false);
+  const [carryover, setCarryover] = useState<CarryoverPrompt | null>(null);
+  /** Região "Fim do treino" aberta (H24), com a decisão de perguntar a pesagem. */
+  const [finish, setFinish] = useState<{ askWeighIn: boolean } | null>(null);
   /** Trava síncrona contra duplo toque (o estado `busy` só vale no próximo render). */
   const lock = useRef(false);
   const mounted = useRef(true);
+  /** Depois do assistente, o foco vai para a próxima sessão (o botão tocado sai da tela). */
+  const nextTitleRef = useRef<HTMLHeadingElement>(null);
 
   async function reload(): Promise<void> {
     const next = await loadTraining(data);
@@ -210,34 +281,140 @@ export function TrainingScreen({ data }: ScreenProps) {
     );
   }
 
-  const { today, exercises, plan, occurrence, session, timer, history } = loaded;
+  const { today, exercises, plan, occurrence, session, timer, clock, extras, history } = loaded;
   const byId = new Map(exercises.map((e) => [e.id, e]));
   const visibleExercises = exercises.filter((e) => e.archivedAt === undefined);
   const sessionDay = session ? plan?.days.find((d) => d.id === session.dayId) : undefined;
+  const sessionSets = session
+    ? Object.values(history)
+        .flat()
+        .filter((s) => s.sessionId === session.id)
+    : [];
+  const dayExercises = sessionDay?.exercises ?? [];
+  const progress = exerciseProgress(dayExercises, extras, sessionSets);
+  const sessionItems: SessionItem[] = [...dayExercises, ...extras.map((c) => c.planned)].flatMap((planExercise, i) => {
+    const item = progress[i];
+    return item ? [{ planExercise, progress: item }] : [];
+  });
 
   function startSession(): void {
     if (!occurrence) return;
+    setCarryover(null);
+    setFinish(null);
     void act(() => data.training.startSession(occurrence, new Date().toISOString()));
+  }
+
+  /** Exercícios sem nenhuma série de trabalho e os treinos deste ciclo que podem recebê-los. */
+  function carryoverPromptFor(current: WorkoutSession): CarryoverPrompt | null {
+    const fromDayIndex = plan?.days.findIndex((d) => d.id === current.dayId) ?? -1;
+    const missing = sessionItems.flatMap(({ planExercise, progress: p }) =>
+      p.started ? [] : [{ exercise: planExercise, name: byId.get(p.exerciseId)?.name ?? p.exerciseId }],
+    );
+    if (missing.length === 0 || !plan) return null;
+    return { sessionId: current.id, missing, targets: carryoverTargets(plan, fromDayIndex) };
   }
 
   async function confirmPending(): Promise<void> {
     if (!pending || !occurrence) return;
     const nowUtc = new Date().toISOString();
+    const prompt = pending === 'complete' && session ? carryoverPromptFor(session) : null;
     const action =
       pending === 'discard'
         ? () => (session ? data.training.discardSession(session.id, nowUtc) : Promise.resolve())
-        : () => data.training.closeOccurrence(occurrence.occurrenceKey, pending === 'complete' ? 'completed' : 'skipped', nowUtc);
-    if (await act(action)) setPending(null);
+        : async () => {
+            // O descanso da última série termina aqui (o real vai para ela).
+            if (session) await data.training.finishRest(session.id, nowUtc);
+            await data.training.closeOccurrence(occurrence.occurrenceKey, pending === 'complete' ? 'completed' : 'skipped', nowUtc);
+          };
+    const completing = pending === 'complete';
+    if (await act(action)) {
+      setPending(null);
+      setCarryover(prompt);
+      // Com faltantes, o painel "Você não fez…" leva o foco para o próprio título.
+      if (!prompt) nextTitleRef.current?.focus();
+      // A região "Fim do treino" leva o foco para o próprio título ao aparecer.
+      if (completing && postWorkout) await openFinish();
+    }
   }
 
-  function logSet(exercise: ExerciseDefinition, restSeconds: number | undefined, entry: SetEntry): Promise<boolean> {
+  async function openFinish(): Promise<void> {
+    let askWeighIn = false;
+    try {
+      askWeighIn = await askWeighInNow(data, utcToLocalDate(new Date().toISOString(), deviceTimeZone()));
+    } catch {
+      // Sem conseguir ler o perfil, pergunta só a água.
+    }
+    if (mounted.current) setFinish({ askWeighIn });
+  }
+
+  /** Grava sem a trava das séries: a região já fechou a pergunta (toque único). */
+  async function saveFinish(action: () => Promise<unknown>, failure: string): Promise<void> {
+    try {
+      await action();
+    } catch {
+      if (mounted.current) setError(failure);
+    }
+  }
+
+  function finishWater(amountMl: number): void {
+    void saveFinish(
+      () =>
+        data.water.addLog({
+          amountMl,
+          occurredAtUtc: new Date().toISOString(),
+          timeZoneId: deviceTimeZone(),
+          source: 'manual',
+        }),
+      'Não foi possível somar a água do treino. Registre de novo na tela de Água.',
+    );
+  }
+
+  function finishWeighIn(weightGrams: number, condition: WeightCondition): void {
+    void saveFinish(
+      () => data.energy.addWeight(weightGrams, new Date().toISOString(), deviceTimeZone(), condition),
+      'Não foi possível salvar a pesagem. Registre de novo na tela de Balanço.',
+    );
+  }
+
+  /** A região sai da tela: o foco vai para a próxima sessão (antes de a região sumir). */
+  function closeFinish(): void {
+    nextTitleRef.current?.focus();
+    setFinish(null);
+  }
+
+  async function saveCarryover(choices: ReadonlyArray<{ exercise: PlanExercise; toDayId: string }>): Promise<void> {
+    if (!carryover) return;
+    if (choices.length === 0) {
+      closeCarryover();
+      return;
+    }
+    const { sessionId } = carryover;
+    const saved = await act(
+      () => data.training.saveCarryovers(sessionId, choices, new Date().toISOString()),
+      'Não foi possível passar os exercícios. Tente de novo.',
+    );
+    if (saved) closeCarryover();
+  }
+
+  /** O painel sai da tela: o foco vai para a próxima sessão (antes de o painel sumir). */
+  function closeCarryover(): void {
+    nextTitleRef.current?.focus();
+    setCarryover(null);
+  }
+
+  /**
+   * Registra a série, encerra o descanso anterior (o real vai para a série que o
+   * originou) e só então abre o novo, com o padrão da sessão ou o planejado. A 1ª
+   * série da sessão fixa o padrão (que "Reiniciar" com outro valor muda).
+   */
+  function logSet(exercise: ExerciseDefinition, plannedRest: number | undefined, entry: SetEntry): Promise<boolean> {
     if (!session) return Promise.resolve(false);
-    const doneCount = (history[exercise.id] ?? []).filter(
-      (s) => s.sessionId === session.id && s.exerciseId === exercise.id,
-    ).length;
+    const doneCount = sessionSets.filter((s) => s.exerciseId === exercise.id).length;
+    const sessionDefault = session.sessionRestSeconds;
+    const restSeconds = sessionDefault ?? plannedRest;
     return act(async () => {
       const nowUtc = new Date().toISOString();
-      await data.training.addSet({
+      const set = await data.training.addSet({
         ...entry,
         sessionId: session.id,
         exerciseId: exercise.id,
@@ -246,14 +423,44 @@ export function TrainingScreen({ data }: ScreenProps) {
         setIndex: doneCount + 1,
         loggedAtUtc: nowUtc,
       });
-      if (restSeconds !== undefined && restSeconds > 0) {
-        await data.training.startRestTimer(session.id, createRestTimer(nowUtc, restSeconds));
+      await data.training.finishRest(session.id, nowUtc);
+      if (restSeconds !== undefined && Number.isInteger(restSeconds) && restSeconds > 0) {
+        await data.training.startRestAfterSet(session.id, set.id, startRest(nowUtc, restSeconds), sessionDefault === undefined);
       }
     }, 'Não foi possível registrar a série. Confira os valores e tente de novo.');
   }
 
+  /** Série que abriu o descanso em andamento: a última registrada na sessão. */
+  const lastSet = [...sessionSets].sort((a, b) => Date.parse(b.loggedAtUtc) - Date.parse(a.loggedAtUtc))[0];
+
+  const restControls: RestTimerControls | undefined =
+    session && clock
+      ? {
+          onPause: () => void act(() => data.training.updateRunningRest(session.id, pauseRest(clock, new Date().toISOString()))),
+          onResume: () => void act(() => data.training.updateRunningRest(session.id, resumeRest(clock, new Date().toISOString()))),
+          onAdd: () => void act(() => data.training.updateRunningRest(session.id, addRest(clock))),
+          onRestart: (seconds) =>
+            void act(() => {
+              const restarted = restartRest(clock, new Date().toISOString(), seconds);
+              // O valor escolhido vira o padrão da sessão; o descanso continua ligado à mesma série.
+              return lastSet
+                ? data.training.startRestAfterSet(session.id, lastSet.id, restarted, true)
+                : data.training.updateRunningRest(session.id, restarted);
+            }),
+        }
+      : undefined;
+
   async function savePlan(newPlan: TrainingPlan): Promise<void> {
     if (await act(() => data.training.savePlan(newPlan))) setBuilding(false);
+  }
+
+  async function onWizardCreated(): Promise<void> {
+    try {
+      await reload();
+      nextTitleRef.current?.focus();
+    } catch {
+      if (mounted.current) setError('O treino foi criado, mas não foi possível atualizar a tela. Abra a aba de novo.');
+    }
   }
 
   async function saveExercise(exercise: ExerciseDefinition): Promise<void> {
@@ -271,8 +478,14 @@ export function TrainingScreen({ data }: ScreenProps) {
         </p>
       )}
 
+      {!plan && !building && (
+        <TrainingWizard data={data} onCreated={() => void onWizardCreated()} onManual={() => setBuilding(true)} />
+      )}
+
       <section aria-labelledby="proxima-titulo" class="card card--training training__next">
-        <h2 id="proxima-titulo">Próxima sessão</h2>
+        <h2 id="proxima-titulo" tabIndex={-1} ref={nextTitleRef}>
+          Próxima sessão
+        </h2>
         {occurrence ? (
           <>
             <div class="card__head">
@@ -283,7 +496,7 @@ export function TrainingScreen({ data }: ScreenProps) {
             <div class="card__actions">
               {!session && (
                 <button type="button" class="btn btn--primary" disabled={busy} onClick={startSession}>
-                  Iniciar treino
+                  {startLabel(occurrence.dayLabel)}
                 </button>
               )}
               <button type="button" class="btn" disabled={busy} onClick={() => setPending('skip')}>
@@ -296,21 +509,47 @@ export function TrainingScreen({ data }: ScreenProps) {
         )}
       </section>
 
+      {carryover && (
+        <CarryoverPanel
+          missing={carryover.missing}
+          targets={carryover.targets}
+          onSave={(choices) => void saveCarryover(choices)}
+        />
+      )}
+
+      {finish && (
+        <PostWorkout
+          askWeighIn={finish.askWeighIn}
+          autoFocus={!carryover}
+          onWater={finishWater}
+          onWeighIn={finishWeighIn}
+          onDone={closeFinish}
+        />
+      )}
+
       {session && (
         <section aria-labelledby="sessao-titulo" class="training__session">
           <h2 id="sessao-titulo">Sessão: {session.dayLabelSnapshot}</h2>
-          {timer && <RestTimer timer={timer} />}
-          {(sessionDay?.exercises ?? []).map((planExercise, i) => {
+          {clock ? (
+            <RestTimer clock={clock} firstOfSession={sessionSets.length <= 1} {...(restControls ? { controls: restControls } : {})} />
+          ) : (
+            timer && <RestTimer clock={clockOfTimer(timer)} />
+          )}
+          {/* Só aparece com refeição do horário (H23); sem horários, a sessão fica como antes. */}
+          <MealAdjust key={session.id} data={data} sessionId={session.id} />
+          {sessionItems.map(({ planExercise, progress: p }, i) => {
             const exercise = byId.get(planExercise.exerciseId);
             if (!exercise) return null;
             return (
               <SetLogger
-                key={`${session.id}-${i}`}
+                key={`${session.id}-${p.extra ? 'extra' : 'plano'}-${i}`}
                 exercise={exercise}
                 planExercise={planExercise}
                 history={history[exercise.id] ?? []}
                 sessionId={session.id}
                 busy={busy}
+                done={p.plannedSets > 0 && p.doneSets >= p.plannedSets}
+                extra={p.extra}
                 onLog={(entry) => logSet(exercise, planExercise.restSeconds, entry)}
               />
             );

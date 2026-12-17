@@ -16,6 +16,10 @@ export interface Nutrients {
   proteinMg: number;
   carbsMg: number;
   fatMg: number;
+  /** Corte 3 (TACO): fibra em mg. Ausente = não informado (alimentos próprios do corte 2). */
+  fiberMg?: number;
+  /** Corte 3 (TACO): sódio em mg. Ausente = não informado. */
+  sodiumMg?: number;
 }
 
 export interface Food {
@@ -44,6 +48,10 @@ export interface FoodSnapshot {
 export interface MealRecord {
   id: string;
   mealType: MealType;
+  /** Corte 3: refeição registrada a partir de um horário cadastrado (H22/H23). */
+  mealScheduleId?: string;
+  /** Corte 3: horários juntados nesta refeição ("Juntar com a próxima", H23). */
+  mergedScheduleIds?: string[];
   /** Nome livre quando `mealType = 'other'`. */
   customName?: string;
   occurredAtUtc: IsoUtc;
@@ -54,10 +62,27 @@ export interface MealRecord {
   createdAtUtc: IsoUtc;
 }
 
+/**
+ * Corte 3: como a quantidade foi informada (H16). O cálculo usa sempre gramas;
+ * isto só guarda a medida para exibir "2 unidades × 60 g".
+ */
+export interface PortionSnapshot {
+  measureId: string;
+  measureLabel: string;
+  /** Quantas medidas (em milésimos: 2 unidades = 2_000). */
+  countMilli: number;
+  /** Peso de UMA medida usado no cálculo, em gramas (ajustável pela pessoa). */
+  gramsPerMeasure: number;
+  /** true = peso médio aproximado escrito para este app. */
+  approximate: boolean;
+}
+
 export interface MealItem extends FoodSnapshot {
   id: string;
   mealRecordId: string;
   consumedQuantityMilli: number;
+  /** Corte 3: medida usada no registro (ausente = gramas/ml digitados). */
+  portionSnapshot?: PortionSnapshot;
   /** Calculado por `itemTotals(snapshot, quantidade)` e gravado (half-up). */
   totals: Nutrients;
 }
@@ -106,7 +131,7 @@ export const MEAL_TYPES: readonly MealType[] = ['breakfast', 'lunch', 'snack', '
 
 const NUTRIENT_KEYS = ['energyMilliKcal', 'proteinMg', 'carbsMg', 'fatMg'] as const satisfies readonly (keyof Nutrients)[];
 
-const NUTRIENT_LABELS: Record<keyof Nutrients, string> = {
+const NUTRIENT_LABELS: Record<(typeof NUTRIENT_KEYS)[number], string> = {
   energyMilliKcal: 'A energia',
   proteinMg: 'A proteína',
   carbsMg: 'O carboidrato',
@@ -142,14 +167,24 @@ export function snapshotOf(food: Food): FoodSnapshot {
 
 /** Totais do item a partir do SNAPSHOT (nunca do catálogo atual). */
 export function itemTotals(snapshot: FoodSnapshot, consumedQuantityMilli: number): Nutrients {
-  const scale = (value: number): number => scaleHalfUp(value, snapshot.baseQuantityMilliSnapshot, consumedQuantityMilli);
-  const base = snapshot.perBaseSnapshot;
-  return {
+  return scaleNutrients(snapshot.perBaseSnapshot, snapshot.baseQuantityMilliSnapshot, consumedQuantityMilli);
+}
+
+/**
+ * Escala cada nutriente pela regra half-up (`scaleHalfUp`). Fibra e sódio só
+ * entram quando existem na base: alimentos próprios do corte 2 continuam com 4 campos.
+ */
+export function scaleNutrients(base: Nutrients, baseQuantityMilli: number, consumedQuantityMilli: number): Nutrients {
+  const scale = (value: number): number => scaleHalfUp(value, baseQuantityMilli, consumedQuantityMilli);
+  const out: Nutrients = {
     energyMilliKcal: scale(base.energyMilliKcal),
     proteinMg: scale(base.proteinMg),
     carbsMg: scale(base.carbsMg),
     fatMg: scale(base.fatMg),
   };
+  if (base.fiberMg !== undefined) out.fiberMg = scale(base.fiberMg);
+  if (base.sodiumMg !== undefined) out.sodiumMg = scale(base.sodiumMg);
+  return out;
 }
 
 function addNutrients(a: Nutrients, b: Nutrients): Nutrients {

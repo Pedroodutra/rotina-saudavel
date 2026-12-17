@@ -17,11 +17,17 @@ export type TimeZoneId = string;
 /** 0 = domingo … 6 = sábado (mesma convenção de `Date#getDay`). */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
-/** Módulos com recorrência (lembretes). Continua só com estes três no corte 2. */
-export type ModuleType = 'water' | 'medication' | 'training';
+/**
+ * Módulos com recorrência (lembretes). O corte 3 acrescenta `meal`: horários de
+ * refeição (H22) moram em `recurrencePlans`, como água e remédios.
+ */
+export type ModuleType = 'water' | 'medication' | 'training' | 'meal';
 
-/** Módulos que podem ser excluídos isoladamente em Ajustes (H9 + H14). */
-export type DataModule = ModuleType | 'nutrition' | 'focus' | 'cycle' | 'energy';
+/**
+ * Módulos que podem ser excluídos isoladamente em Ajustes (H9 + H14).
+ * `meal` não é um módulo à parte: os horários de refeição saem junto com `nutrition`.
+ */
+export type DataModule = Exclude<ModuleType, 'meal'> | 'nutrition' | 'focus' | 'cycle' | 'energy';
 
 /** Resultado de validação sem exceção: a UI mostra `errors` ao lado do campo. */
 export type ValidationResult = { ok: true } | { ok: false; errors: string[] };

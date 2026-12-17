@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { formatInTimeZone } from 'date-fns-tz';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
 import type { MealWithItems } from '../../data/repositories/nutrition-repo';
+import { portionToGramsMilli, type CatalogFood, type Portion } from '../../domain/food-catalog';
 import {
   MEAL_TYPES,
   ZERO_NUTRIENTS,
@@ -14,7 +16,8 @@ import {
   type Nutrients,
 } from '../../domain/nutrition';
 import { dayNumberToLocalDate, deviceTimeZone, localDateToDayNumber, localDateWeekday, utcToLocalDate } from '../../domain/time';
-import type { LocalDate } from '../../domain/types';
+import type { LocalDate, RecurrencePlan } from '../../domain/types';
+import type { EffectiveMeal, MealSchedule } from '../../domain/meal-schedule';
 import {
   FoodForm,
   formatGrams,
@@ -24,17 +27,12 @@ import {
   parseDecimalMilli,
   type NewFood,
 } from '../components/food-form';
+import { FoodSearch } from '../components/food-search';
+import { MEAL_LABELS, MealScheduleForm, WEEKDAYS } from '../components/meal-schedule-form';
+import { PortionPicker } from '../components/portion-picker';
 import type { ScreenProps } from '../tabs';
 import './health.css';
 import './nutrition.css';
-
-const MEAL_LABELS: Record<MealType, string> = {
-  breakfast: 'Café da manhã',
-  lunch: 'Almoço',
-  snack: 'Lanche',
-  dinner: 'Jantar',
-  other: 'Outra (nome livre)',
-};
 
 function mealTitle(meal: Pick<MealRecord, 'mealType' | 'customName'>): string {
   return meal.mealType === 'other' && meal.customName ? meal.customName : MEAL_LABELS[meal.mealType];
@@ -149,15 +147,180 @@ function goalErrors(form: GoalsForm): Partial<Record<GoalField, string>> {
   return errors;
 }
 
-// ---------- Tela ----------
+// ---------- Horários das refeições (H22) ----------
 
-interface PendingItem {
-  key: string;
-  food: Food;
-  quantityMilli: number;
+interface ScheduleRow {
+  schedule: MealSchedule;
+  plan: RecurrencePlan;
+  today: EffectiveMeal | undefined;
+  /** Fuso do perfil, para mostrar "Adiada para HH:mm". */
+  timeZoneId: string;
 }
 
-/** Alimentação (H10): catálogo próprio, refeições, modelos, totais do dia/semana e metas manuais. */
+function scheduleTime(plan: RecurrencePlan): string {
+  const { rule } = plan;
+  return rule.type === 'daily' || rule.type === 'weekly_days' ? rule.times.join(', ') : '';
+}
+
+function scheduleDays(plan: RecurrencePlan): string {
+  const { rule } = plan;
+  if (rule.type !== 'weekly_days') return 'todos os dias';
+  return WEEKDAYS.filter((w) => rule.days.includes(w.day))
+    .map((w) => w.label)
+    .join(', ');
+}
+
+/** Estado de hoje: "Pendente", "Comida", "Adiada para 13:00" (no fuso do perfil)… */
+function scheduleState(meal: EffectiveMeal | undefined, timeZoneId: string): string {
+  if (!meal) return 'Hoje não';
+  switch (meal.state) {
+    case 'pending':
+      return 'Pendente';
+    case 'eaten':
+      return 'Comida';
+    case 'merged':
+      return 'Juntada com a próxima';
+    case 'postponed':
+      if (meal.afterWorkout || meal.dueAtUtc === undefined) return 'Adiada para depois do treino';
+      return `Adiada para ${formatInTimeZone(new Date(meal.dueAtUtc), timeZoneId, 'HH:mm')}`;
+  }
+}
+
+async function loadSchedules(data: DataLayer): Promise<ScheduleRow[]> {
+  // O mesmo fuso que o repositório usa para o plano das refeições: o do perfil.
+  const timeZoneId = (await data.profile.get())?.timeZoneId ?? deviceTimeZone();
+  const date = utcToLocalDate(new Date().toISOString(), timeZoneId);
+  const [list, day] = await Promise.all([data.mealSchedule.list(), data.mealSchedule.day(date)]);
+  return list
+    .map(({ schedule, plan }) => ({ schedule, plan, timeZoneId, today: day.find((m) => m.schedule.id === schedule.id) }))
+    .sort((a, b) => scheduleTime(a.plan).localeCompare(scheduleTime(b.plan)));
+}
+
+/** Seção "Horários das refeições": lista do dia com o estado, novo, editar e arquivar. */
+function MealSchedulesSection({ data }: ScreenProps) {
+  const [rows, setRows] = useState<ScheduleRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState('');
+  /** `null` = formulário fechado; `''` = novo; id = editar. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const newButtonRef = useRef<HTMLButtonElement>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      setRows(await loadSchedules(data));
+    } catch {
+      setError('Não foi possível carregar os horários das refeições.');
+    }
+  }, [data]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  function closeForm(message: string): void {
+    setEditing(null);
+    setStatus(message);
+    requestAnimationFrame(() => newButtonRef.current?.focus());
+  }
+
+  async function archive(row: ScheduleRow): Promise<void> {
+    setError(null);
+    try {
+      await data.mealSchedule.archive(row.schedule.id, new Date().toISOString());
+      setStatus(`${row.schedule.label} arquivado.`);
+      await reload();
+    } catch {
+      setError(`Não foi possível arquivar ${row.schedule.label}. Tente de novo.`);
+    }
+  }
+
+  return (
+    <section aria-labelledby="alimentacao-horarios" class="nutrition__block">
+      <h2 id="alimentacao-horarios" class="section-title">
+        Horários das refeições
+      </h2>
+      <p class="field__hint">
+        Os avisos de horário vêm pelo Calendário (.ics), com até 3 lembretes silenciosos por refeição.
+      </p>
+      <p class="muted" aria-live="polite">
+        {status}
+      </p>
+      {error && (
+        <p role="alert" class="notice">
+          {error}
+        </p>
+      )}
+      {rows === null && !error && <p class="muted">Carregando…</p>}
+      {rows !== null && rows.length === 0 && <p class="muted">Nenhum horário cadastrado.</p>}
+      {rows !== null && rows.length > 0 && (
+        <ul class="nutrition__schedules" aria-label="Horários cadastrados">
+          {rows.map((row) => {
+            const { schedule } = row;
+            return (
+              <li key={schedule.id} class="nutrition__schedule">
+                <span>
+                  <strong>{`${schedule.label} · ${scheduleTime(row.plan)}`}</strong>
+                  {` · ${scheduleDays(row.plan)} · Hoje: ${scheduleState(row.today, row.timeZoneId)}`}
+                </span>
+                <span class="form__actions">
+                  <button type="button" class="btn" onClick={() => setEditing(schedule.id)}>
+                    Editar<span class="visually-hidden">{` ${schedule.label}`}</span>
+                  </button>
+                  <button type="button" class="btn" onClick={() => void archive(row)}>
+                    Arquivar<span class="visually-hidden">{` ${schedule.label}`}</span>
+                  </button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {editing === null ? (
+        <button ref={newButtonRef} type="button" class="btn" onClick={() => setEditing('')}>
+          Novo horário
+        </button>
+      ) : (
+        <MealScheduleForm
+          key={editing}
+          data={data}
+          {...(editing === '' ? {} : { scheduleId: editing })}
+          onSaved={() => {
+            closeForm('Horário salvo.');
+            void reload();
+          }}
+          onCancel={() => closeForm('')}
+        />
+      )}
+    </section>
+  );
+}
+
+// ---------- Tela ----------
+
+/** Item ainda não gravado: alimento próprio (quantidade na unidade dele) ou do catálogo TACO (porção). */
+type PendingItem =
+  | { key: string; source: 'own'; food: Food; quantityMilli: number }
+  | { key: string; source: 'catalog'; food: CatalogFood; portion: Portion };
+
+function pendingName(item: PendingItem): string {
+  return item.food.name;
+}
+
+function pendingQuantity(item: PendingItem): string {
+  if (item.source === 'own') return formatQuantity(item.quantityMilli, item.food.baseUnit);
+  const grams = `${formatMilli(portionToGramsMilli(item.food, item.portion))} g`;
+  const { portion } = item;
+  if (portion.kind === 'measure') {
+    const label = item.food.measures.find((m) => m.id === portion.measureId)?.label ?? portion.measureId;
+    return `${formatMilli(portion.countMilli)} ${label} (≈ ${grams})`;
+  }
+  return portion.kind === 'ml' ? `${formatMilli(portion.mlMilli)} ml (≈ ${grams})` : grams;
+}
+
+/**
+ * Alimentação (H10, H16): busca no catálogo TACO com a porção em unidade coerente,
+ * catálogo próprio (opção secundária), refeições, modelos, totais do dia/semana e metas manuais.
+ */
 export function NutritionScreen({ data }: ScreenProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -172,6 +335,12 @@ export function NutritionScreen({ data }: ScreenProps) {
   const [quantity, setQuantity] = useState('');
   const [pending, setPending] = useState<PendingItem[]>([]);
   const [mealErrors, setMealErrors] = useState<{ name?: string; quantity?: string; items?: string }>({});
+  // Catálogo TACO: alimento em escolha de porção, pesos ajustados nesta visita e
+  // a chave que remonta a busca (recentes atualizados) depois de registrar.
+  const [picking, setPicking] = useState<CatalogFood | null>(null);
+  const [savedGrams, setSavedGrams] = useState<Record<string, Record<string, number>>>({});
+  const [searchKey, setSearchKey] = useState(0);
+  const searchRef = useRef<HTMLDivElement>(null);
 
   // Editar itens do dia
   const [itemQuantities, setItemQuantities] = useState<Record<string, string>>({});
@@ -262,7 +431,7 @@ export function NutritionScreen({ data }: ScreenProps) {
       }));
       return;
     }
-    setPending((items) => [...items, { key: crypto.randomUUID(), food: selectedFood, quantityMilli: milli }]);
+    setPending((items) => [...items, { key: crypto.randomUUID(), source: 'own', food: selectedFood, quantityMilli: milli }]);
     setQuantity('');
     setMealErrors((e) => {
       const { quantity: _q, items: _i, ...rest } = e;
@@ -293,7 +462,10 @@ export function NutritionScreen({ data }: ScreenProps) {
         if (mealType === 'other') input.customName = mealName.trim();
         const meal = await data.nutrition.createMeal(input, new Date().toISOString());
         try {
-          for (const item of items) await data.nutrition.addItem(meal.id, item.food.id, item.quantityMilli);
+          for (const item of items) {
+            if (item.source === 'own') await data.nutrition.addItem(meal.id, item.food.id, item.quantityMilli);
+            else await data.foodCatalog.addCatalogItem(meal.id, item.food, item.portion, new Date().toISOString());
+          }
         } catch (error) {
           // Sem transação única para refeição + itens: desfaz para não deixar refeição pela metade.
           await data.nutrition.deleteMeal(meal.id);
@@ -306,7 +478,41 @@ export function NutritionScreen({ data }: ScreenProps) {
     if (ok) {
       setPending([]);
       setMealName('');
+      setSearchKey((k) => k + 1);
     }
+  }
+
+  // ----- Catálogo TACO -----
+  function focusSearch(): void {
+    // Depois de fechar a porção, o foco volta para a busca (que estava escondida).
+    requestAnimationFrame(() => searchRef.current?.querySelector<HTMLInputElement>('input')?.focus());
+  }
+
+  function addCatalogPortion(food: CatalogFood, portion: Portion): void {
+    setPending((items) => [...items, { key: crypto.randomUUID(), source: 'catalog', food, portion }]);
+    setMealErrors(({ items: _i, ...rest }) => rest);
+    setStatus(`${food.name} acrescentado à refeição.`);
+    setPicking(null);
+    focusSearch();
+  }
+
+  function cancelPortion(): void {
+    setPicking(null);
+    focusSearch();
+  }
+
+  function saveMeasureGrams(food: CatalogFood, measureId: string, grams: number): void {
+    setSavedGrams((all) => ({ ...all, [food.ref]: { ...all[food.ref], [measureId]: grams } }));
+    setActionError(null);
+    data.foodCatalog.saveMeasureGrams(food.ref, measureId, grams).catch(() => {
+      setActionError('Não foi possível salvar o peso da medida. Ele vale só para esta refeição.');
+    });
+  }
+
+  function openOwnFoodForm(): void {
+    const name = document.getElementById('alimento-nome');
+    name?.scrollIntoView?.({ block: 'center' });
+    name?.focus();
   }
 
   // ----- Itens do dia -----
@@ -591,6 +797,8 @@ export function NutritionScreen({ data }: ScreenProps) {
         )}
       </section>
 
+      <MealSchedulesSection data={data} />
+
       <section aria-labelledby="alimentacao-registrar" class="nutrition__block">
         <h2 id="alimentacao-registrar" class="section-title">
           Registrar refeição
@@ -627,8 +835,23 @@ export function NutritionScreen({ data }: ScreenProps) {
             </div>
           )}
 
+          <div ref={searchRef} hidden={picking !== null}>
+            <FoodSearch key={searchKey} data={data} onPick={setPicking} onNotFound={openOwnFoodForm} />
+          </div>
+          {picking && (
+            <PortionPicker
+              key={picking.ref}
+              food={picking}
+              {...(savedGrams[picking.ref] ? { gramsOverride: savedGrams[picking.ref] } : {})}
+              onConfirm={(portion) => addCatalogPortion(picking, portion)}
+              onSaveMeasureGrams={(measureId, grams) => saveMeasureGrams(picking, measureId, grams)}
+              onCancel={cancelPortion}
+            />
+          )}
+
+          <h3 class="nutrition__subtitle">Seus alimentos</h3>
           {foods.length === 0 ? (
-            <p class="muted">Cadastre um alimento abaixo para montar a refeição.</p>
+            <p class="muted">Os alimentos que você cadastrar em “Cadastrar alimento” aparecem aqui.</p>
           ) : (
             <div class="form__row">
               <div class="field">
@@ -682,9 +905,9 @@ export function NutritionScreen({ data }: ScreenProps) {
             <ul class="nutrition__pending" aria-label="Itens da refeição">
               {pending.map((item) => (
                 <li key={item.key}>
-                  <span>{`${item.food.name} · ${formatQuantity(item.quantityMilli, item.food.baseUnit)}`}</span>
+                  <span>{`${pendingName(item)} · ${pendingQuantity(item)}`}</span>
                   <button type="button" class="btn" onClick={() => setPending((list) => list.filter((p) => p.key !== item.key))}>
-                    Tirar<span class="visually-hidden">{` ${item.food.name} da lista`}</span>
+                    Tirar<span class="visually-hidden">{` ${pendingName(item)} da lista`}</span>
                   </button>
                 </li>
               ))}

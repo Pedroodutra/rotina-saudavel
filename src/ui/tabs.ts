@@ -3,6 +3,11 @@ import type { DataLayer } from '../data';
 /** Props comuns de toda tela: a camada de dados é injetada (facilita testar). */
 export interface ScreenProps {
   data: DataLayer;
+  /**
+   * Muda quando o banco foi alterado por fora da tela (fila da notificação do dia):
+   * quem recebe lê os dados de novo sem perder o que estiver sendo digitado.
+   */
+  refreshKey?: number | undefined;
 }
 
 export type TabId = 'today' | 'training' | 'health' | 'focus' | 'profile';

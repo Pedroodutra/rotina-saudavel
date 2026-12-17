@@ -23,8 +23,8 @@ Outros comandos:
 | `npm run lint` / `npm run typecheck` | ESLint e TypeScript |
 | `npm run build` | build de produção em `dist/` (com service worker) |
 | `npm run preview` | serve o build localmente |
-| `npm run check:bundle` | falha se o JS inicial passar de 300 KB gzip (rode depois do build) |
-| `npm run e2e` | Playwright: jornadas offline sobre o build (`e2e/offline.spec.ts` do corte 1 e `e2e/offline-cut2.spec.ts` com Alimentação, Foco, XP e Ciclo); rode `npm run build` antes |
+| `npm run check:bundle` | falha se o JS inicial passar de 300 KB gzip ou se o catálogo da TACO entrar no JS inicial (rode depois do build) |
+| `npm run e2e` | Playwright: jornadas offline sobre o build (`e2e/offline.spec.ts` do corte 1, `e2e/offline-cut2.spec.ts` com Alimentação, Foco, XP e Ciclo, e `e2e/offline-cut3.spec.ts` com TACO, cadastro inicial, assistente, execução do treino, água e notificação); rode `npm run build` antes |
 | `npm run icons` | regenera os ícones PNG de `public/icons/` |
 
 Para o e2e, instale o navegador uma vez com `npx playwright install chromium`. Se o download
@@ -37,6 +37,7 @@ não for possível, aponte para um Chromium já instalado com
 - `src/data/` — persistência com Dexie (IndexedDB), cifra de campos e serviços de backup/exclusão.
 - `src/ui/` — telas em Preact com 5 abas por estado local (sem roteador): **Hoje · Treino · Saúde** (Água, Alimentação, Remédios) **· Foco · Perfil** (Nível, Ciclo, Balanço, Ajustes); dados injetados por props.
 - Banco Dexie na versão 2: a v1 não foi alterada; a v2 só acrescenta as tabelas novas, e o `upgrade` lança o XP retroativo dos treinos já concluídos (idempotente, pela `reward_key`).
+- Banco Dexie na versão 3 (corte 3): de novo só tabelas novas, sem mexer nas antigas e sem `upgrade`. Por isso quem atualiza do corte 2 não perde nada.
 - `src/pwa/` — registro do service worker (Workbox via `vite-plugin-pwa`), atualização só quando a pessoa toca em "Atualizar".
 - Fronteiras checadas pelo ESLint: o domínio não importa dados/UI; dados não importam UI.
 
@@ -157,6 +158,142 @@ diminui conforme `w` aumenta. A tela mostra lado a lado a fórmula, o observado,
 `w` e os dados usados, e diz o que falta para melhorar a estimativa (pesar, marcar dia completo),
 sem notificação nem cobrança. O gráfico de 7 e 30 dias mostra ingestão, gasto estimado e peso
 para comparação; nada disso é previsão de perda de peso.
+
+## Corte 3: tudo pronto para montar
+
+A ideia deste corte: **o app já traz as peças, a pessoa só monta.** Em vez de digitar alimento,
+exercício ou treino do zero, você escolhe numa lista.
+
+### O que há de novo
+
+- **H16. Catálogo de alimentos pronto (TACO):** em Saúde → Alimentação, busque ("arroz", "feij")
+  e escolha o alimento. A busca ignora acento e maiúscula, e os usados por último aparecem
+  primeiro. Cada alimento vem na unidade que faz sentido (gramas, ml ou unidade, como 1 ovo ≈ 50 g),
+  com medidas caseiras aproximadas (colher, concha, fatia, copo). Dá para ajustar o peso de uma
+  medida ao que você costuma comer, e o ajuste fica salvo. O cálculo é sempre em gramas. Cadastrar
+  alimento próprio continua possível, em "Não achei o alimento".
+- **H17. Cadastro inicial com o Balanço:** depois do portão 18+, o app pergunta altura, ano de
+  nascimento, peso, sexo usado na fórmula e nível de atividade, um por tela e com "Pular". No
+  fim, explica o Balanço e pede o consentimento, com "Ligar o Balanço". Quem já usava o app vê um
+  cartão em Hoje para completar as medidas.
+- **H18. Assistente de treino:** sem plano, a aba Treino abre o assistente: vezes por semana e
+  dias, divisão (A até ABCDE), grupamentos de cada treino, exercícios só desses grupos (ou
+  "Sugerir") e um resumo antes de "Criar treino". Os valores padrão (3 × 10, 90 s) são só um
+  ponto de partida.
+- **H19. Catálogo de exercícios ampliado:** cerca de 120 exercícios, com grupo, equipamento e
+  instrução curta escrita para o app. Quem atualiza recebe os novos sem duplicar.
+- **H20. Execução na academia:** "Iniciar treino A", exercícios em qualquer ordem, registro da
+  série depois de fazer e cronômetro de descanso com pausar, retomar, mudar o valor e "+30 s".
+  O descanso real entra no gasto do treino. Exercícios que ficaram faltando podem passar para
+  outro treino do mesmo ciclo, como "extra deste ciclo".
+- **H21. Água pela barra de notificações (Android):** uma notificação fixa com o total do dia e
+  2 botões de quantidade que registram a água sem abrir o app.
+- **H22. Notificação que acompanha o dia:** perto de uma refeição (até 15 min), a mesma
+  notificação mostra "Almoço às 12:30" com "Já comi" e "Mais tarde". Os avisos de horário das
+  refeições vêm do Calendário (`.ics` com 3 lembretes silenciosos).
+- **H23. Resumo do dia:** o painel "Hoje" mostra o que falta e o que já foi feito (água,
+  refeições, remédios, treino). Durante o treino, dá para adiar a refeição ou juntá-la com a
+  próxima.
+- **H24. Fim do treino:** ao concluir, o app pergunta quanto de água você bebeu (soma na água do
+  dia) e, se quiser, o peso com a condição ("em jejum", "depois do treino", "outro horário").
+- **H25. Evolução (Perfil → Evolução):** Força (melhor carga e força estimada por fórmula),
+  Peso (por condição, com média de 7 dias) e Constância. Os textos só descrevem, nunca julgam,
+  e cada parte pode ser escondida.
+
+### Por que foi feito assim
+
+- **A TACO vai dentro do app, mas num pedaço separado.** Ela é carregada só quando a Alimentação
+  abre, para a abertura do app continuar leve (o JS inicial tem limite de 300 KB, e o
+  `npm run check:bundle` confere que a TACO não entrou nele). O service worker guarda esse pedaço
+  na instalação, então a busca funciona em modo avião.
+- **O banco só ganhou tabelas novas (versão 3).** Nenhuma tabela antiga mudou de formato, então
+  a atualização não precisa converter dados e não tem como estragar o que já existia.
+- **A notificação é local, do service worker.** Não existe servidor, então nada de push: o app
+  mostra a notificação quando está aberto, e o service worker atualiza quando um botão dela é
+  tocado. É por isso que existem os limites abaixo.
+- **O consentimento do Balanço continua explícito**, mesmo no cadastro inicial, porque medidas do
+  corpo são dados de saúde (LGPD). Sem "Ligar o Balanço", nada do que foi digitado é gravado.
+
+### Fonte dos alimentos (TACO)
+
+Os valores nutricionais vêm da **TACO – Tabela Brasileira de Composição de Alimentos, 4ª ed.,
+NEPA/UNICAMP, 2011**. A licença da TACO diz: *reprodução permitida desde que citada a fonte*. Por
+isso a fonte aparece na tela de Alimentação ("Fonte: TACO/NEPA-UNICAMP") e dentro do próprio
+arquivo de dados. A versão digital (o JSON de onde o app gera o seu catálogo, com
+`scripts/build-taco.mjs`) vem do repositório [IgorFZ/taco-br](https://github.com/IgorFZ/taco-br),
+sob licença MIT. Valores "Tr" (traço) contam como 0, e alimentos sem kcal na tabela ficam de fora
+(591 no catálogo). As medidas caseiras são médias aproximadas escritas para este app, não fazem
+parte da TACO.
+
+### Limites da notificação
+
+São limites da plataforma (o app é uma PWA, sem servidor), não escolhas do app:
+
+- **No máximo 2 botões**, e **não dá para digitar** um valor dentro da notificação. Para outra
+  quantidade, toque no texto da notificação: o app abre em Água.
+- **Ela pode ser dispensada** arrastando para o lado. Volta na próxima vez que o app abrir ou ao
+  tocar em "Mostrar na barra de notificações" de novo.
+- **Na virada do dia**, o total só muda no próximo toque num botão ou na próxima abertura do app.
+  O primeiro toque do dia novo já conta no dia novo.
+- **No iPhone**, a notificação de PWA não tem botões. Lá fica só o atalho na tela de início.
+- **No Android**, o caminho para liberar a notificação e para mostrá-la na tela bloqueada **varia
+  conforme o fabricante** (Samsung, Motorola, Xiaomi etc.). Em geral fica em Configurações → Apps
+  → Rotina → Notificações, ou nas permissões do site no Chrome.
+- **Avisos em hora marcada vêm do Calendário.** Com o app fechado e sem servidor, uma PWA offline
+  não consegue agendar uma notificação (a API do Chrome que faria isso foi abandonada). Por isso
+  os horários das refeições são exportados num `.ics`, com lembretes silenciosos, e a troca de
+  água para refeição na notificação só acontece quando o app abre ou um botão é tocado (o texto
+  mostra "atualizado às HH:MM").
+
+### Roteiro de teste no aparelho (corte 3)
+
+Faça num Android de verdade (e, onde indicado, num iPhone). Anote o modelo, a versão do sistema
+e a do navegador.
+
+1. **Cadastro inicial (instalação nova):** num aparelho sem o app, instale, confirme 18+ e
+   preencha as medidas (dá para pular a atividade). Toque em **Ligar o Balanço**: Perfil →
+   Balanço deve existir e mostrar a estimativa do dia sem pedir mais nada.
+2. **Assistente de treino:** na aba Treino, sem plano, crie um treino (por exemplo 3×, seg/qua/sex,
+   divisão AB, Peito no A e Costas no B, com "Sugerir"). Confira o resumo e toque em **Criar
+   treino**. Inicie o treino do dia, registre uma série, use **+30 s** no descanso, conclua e
+   some água no "Fim do treino".
+3. **Busca de alimentos offline:** em modo avião, busque "arroz", escolha "Arroz, tipo 1,
+   cozido", digite 100 g e confira **128 kcal**. Registre a refeição.
+4. **Notificação no Android:** em Saúde → Água, toque em **Mostrar na barra de notificações** e
+   aceite a permissão. Com o app fechado, toque em "+250 ml": o total da notificação deve subir,
+   e ao abrir o app a Água deve mostrar o mesmo total. Toque no texto da notificação: o app deve
+   abrir em Água. Arraste para dispensar e abra o app: ela volta.
+5. **Tela bloqueada, com e sem "esconder detalhes":** em Perfil → Ajustes → Notificação do dia,
+   deixe **Esconder detalhes na tela bloqueada** ligado (padrão) e bloqueie o celular: deve
+   aparecer só "Rotina", sem quantidades (o app não sabe se a tela está bloqueada, então com a
+   opção ligada a notificação esconde as quantidades também na barra). Desligue a opção e
+   bloqueie de novo: agora aparece "Água hoje: … ml". Se não aparecer nada, confira nas configurações do Android se a tela bloqueada
+   mostra notificações (o caminho varia conforme o fabricante).
+6. **`.ics` com 3 lembretes:** em Saúde → Alimentação → Horários das refeições, cadastre o almoço
+   às 12:30. Em Ajustes → Lembretes no Calendário, exporte e importe o arquivo. O evento do almoço
+   deve ter **3 lembretes: 12:15, 12:25 e 12:30** (15, 5 e 0 min antes). Mude o horário, exporte
+   e importe de novo: o evento é substituído, sem duplicar.
+7. **Migração de quem já tinha o corte 2:** num aparelho com o corte 2 instalado e com dados
+   (água, remédio, treino concluído, refeição, sessão de Foco, XP), publique o corte 3 **no mesmo
+   endereço** e toque em **Atualizar**. Os dados continuam: água, remédios, histórico de treino,
+   refeições antigas, Foco e o XP têm de estar iguais. Em Hoje deve aparecer o cartão
+   "Complete suas medidas para ligar o Balanço" (o fluxo inteiro não aparece de novo). Repita no
+   iPhone, sempre abrindo pelo ícone da Tela de Início.
+
+### Como atualizar a instalação
+
+O app instalado é ligado ao **endereço** de onde veio. Para quem já usa, a atualização tem de sair
+**no mesmo endereço do GitHub Pages** (por exemplo `https://<usuário>.github.io/rotina-saudavel/`).
+Gere o build com o subcaminho do repositório:
+
+```bash
+BASE_PATH=/rotina-saudavel/ npx vite build
+```
+
+e publique a pasta `dist` no mesmo lugar de antes. Abrindo o app com internet, aparece "Nova versão
+disponível", e nada muda até tocar em **Atualizar**. Os dados ficam preservados porque o banco
+(IndexedDB) pertence à **origem** (o domínio); mesma origem, mesmo banco. Publicar em outro
+endereço cria, na prática, outro app, vazio.
 
 ## Lembretes com o app fechado
 

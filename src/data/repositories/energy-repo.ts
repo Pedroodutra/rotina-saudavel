@@ -13,6 +13,7 @@ import {
 import {
   dailyBalance,
   ENERGY_CONSENT_VERSION,
+  isWeightCondition,
   estimateDay,
   profileAt,
   trainingSessionEnergy,
@@ -22,15 +23,20 @@ import {
   type DailyEnergyEstimate,
   type EnergyProfile,
   type SetForEnergy,
+  type TrainingIntensity,
   type TrainingSessionEnergy,
+  type WeightCondition,
   type WeightLog,
 } from '../../domain/energy';
 import { CALIBRATION_WINDOW_DAYS, calibrate, type CalibrationDay, type CalibrationResult } from '../../domain/energy-calibration';
 import { totalsByDate } from '../../domain/nutrition';
 import type { ExerciseDefinition, SetLog, TrainingPlan, WorkoutSession } from '../../domain/training/types';
+import { validateMeasuresDraft, type MeasuresDraft } from '../../domain/setup';
 import type { ConsentRepository } from './consent-repo';
 
 const PROFILE_ID: ProfileRecord['id'] = 'singleton';
+/** Intensidade do treino quando o cadastro inicial grava o perfil (a mesma padrão da tela de Balanço). */
+const DEFAULT_TRAINING_INTENSITY: TrainingIntensity = 'moderate';
 
 /** Gasto de um treino CONCLUÍDO do dia, por segmentos (D-E1). */
 export interface EnergyTraining {
@@ -128,6 +134,51 @@ export class EnergyRepository {
     });
   }
 
+  /**
+   * H17 "Ligar o Balanço" no cadastro inicial: cifra medidas e peso ANTES (fora da
+   * transação) e depois grava consentimento + flag + perfil + peso numa única
+   * transação. Campos pulados ficam ausentes (`missing` mostra o que falta).
+   */
+  async enableWithMeasures(draft: MeasuresDraft, nowUtc: IsoUtc, timeZoneId: TimeZoneId): Promise<void> {
+    assertTimeZone(timeZoneId);
+    const today = utcToLocalDate(nowUtc, timeZoneId);
+    const check = validateMeasuresDraft(draft, Number(today.slice(0, 4)));
+    if (!check.ok) throw new Error(check.errors.join(' '));
+
+    const { weightGrams, ...measures } = draft;
+    const payload = toPayload({ ...measures, trainingIntensity: DEFAULT_TRAINING_INTENSITY });
+    // Tudo pulado ⇒ nenhum perfil (só a intensidade padrão não é medida da pessoa).
+    const hasProfile = Object.keys(payload).length > 1;
+
+    // WebCrypto aqui, antes da transação (aguardar a cifra dentro dela a encerraria).
+    const profileRecord: EnergyProfileRecord | undefined = hasProfile
+      ? { id: crypto.randomUUID(), effectiveFrom: today, createdAtUtc: nowUtc, payloadEnc: await sealJson(this.cipher, payload) }
+      : undefined;
+    let weightRecord: WeightLogRecord | undefined;
+    if (weightGrams !== undefined) {
+      weightRecord = {
+        id: crypto.randomUUID(),
+        recordedAtUtc: nowUtc,
+        localDate: today,
+        timeZoneId,
+        createdAtUtc: nowUtc,
+        weightGramsEnc: await sealJson(this.cipher, weightGrams),
+      };
+    }
+
+    await this.db.transaction(
+      'rw',
+      [this.db.profile, this.db.consentRecords, this.db.energyProfiles, this.db.weightLogs],
+      async () => {
+        const updated = await this.db.profile.update(PROFILE_ID, { energyEnabled: true });
+        if (updated === 0) throw new Error('Perfil inexistente: confirme a maioridade antes de ligar o Balanço.');
+        await this.consent.grant('energy', ENERGY_CONSENT_VERSION, nowUtc);
+        if (profileRecord) await this.db.energyProfiles.add(profileRecord);
+        if (weightRecord) await this.db.weightLogs.add(weightRecord);
+      },
+    );
+  }
+
   /** Só esconde a área: pesos, medidas e consentimento continuam gravados. */
   async disable(): Promise<void> {
     await this.db.profile.update(PROFILE_ID, { energyEnabled: false });
@@ -140,9 +191,18 @@ export class EnergyRepository {
     return this.consent.isActive('energy', ENERGY_CONSENT_VERSION);
   }
 
-  async addWeight(weightGrams: number, recordedAtUtc: IsoUtc, timeZoneId: TimeZoneId): Promise<WeightLog> {
+  /** `condition` (H24) fica em claro, ao lado da data; o peso é cifrado. */
+  async addWeight(
+    weightGrams: number,
+    recordedAtUtc: IsoUtc,
+    timeZoneId: TimeZoneId,
+    condition?: WeightCondition,
+  ): Promise<WeightLog> {
     if (!Number.isInteger(weightGrams) || weightGrams <= 0) {
       throw new Error('Peso inválido: informe um número inteiro de gramas maior que zero.');
+    }
+    if (condition !== undefined && !isWeightCondition(condition)) {
+      throw new Error('Condição da pesagem inválida (use em jejum, depois do treino ou outro horário).');
     }
     assertTimeZone(timeZoneId);
     await this.assertEnabled();
@@ -155,6 +215,7 @@ export class EnergyRepository {
       timeZoneId,
       createdAtUtc: new Date().toISOString(),
     };
+    if (condition !== undefined) log.condition = condition;
     const weightGramsEnc = await sealJson(this.cipher, weightGrams);
     const { weightGrams: _plain, ...rest } = log;
     const record: WeightLogRecord = { ...rest, weightGramsEnc };
@@ -225,7 +286,12 @@ export class EnergyRepository {
       const day: CalibrationDay = { date: d.localDate, complete: d.intakeComplete };
       if (d.intakeKcal !== undefined) day.intakeKcal = d.intakeKcal;
       if (d.estimate.ok) day.formulaKcal = (d.estimate.expenditure.min + d.estimate.expenditure.max) / 2;
-      if (d.weightKg !== undefined) day.weightKg = d.weightKg;
+      if (d.weightKg !== undefined) {
+        day.weightKg = d.weightKg;
+        // A pesagem do dia em `computeDay` é a vigente (a última); a condição é a dela.
+        const condition = weightAt(ctx.weights, d.localDate)?.condition;
+        if (condition !== undefined) day.weightCondition = condition;
+      }
       return day;
     });
     return calibrate(days, today, { profileComplete });
@@ -431,6 +497,9 @@ function toSetForEnergy(set: SetLog): SetForEnergy {
   if (set.loadGrams !== undefined) out.loadGrams = set.loadGrams;
   if (set.durationSeconds !== undefined) out.durationSeconds = set.durationSeconds;
   if (set.rir !== undefined) out.rir = set.rir;
+  if (set.restActualSeconds !== undefined) out.restActualSeconds = set.restActualSeconds;
+  if (set.restPlannedSeconds !== undefined) out.restPlannedSeconds = set.restPlannedSeconds;
+  if (set.restAddedSeconds !== undefined) out.restAddedSeconds = set.restAddedSeconds;
   return out;
 }
 

@@ -22,11 +22,11 @@ interface HealthHubProps extends ScreenProps {
  * Aba Saúde: segmentos Água · Alimentação · Remédios (seção 6.3 do plano, D12).
  * Cada segmento renderiza a tela já existente, com o próprio `<h1>`; o hub não acrescenta título.
  */
-export function HealthHub({ data, value, onChange }: HealthHubProps) {
+export function HealthHub({ data, value, onChange, refreshKey }: HealthHubProps) {
   return (
     <div class="hub">
       <Segmented label="Saúde" segments={SEGMENTS} value={value} onChange={onChange} />
-      {value === 'water' && <WaterScreen data={data} />}
+      {value === 'water' && <WaterScreen data={data} refreshKey={refreshKey} />}
       {value === 'nutrition' && <NutritionScreen data={data} />}
       {value === 'medications' && <MedicationsScreen data={data} />}
     </div>

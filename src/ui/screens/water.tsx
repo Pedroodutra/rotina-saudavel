@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
+import type { DayNotificationPrefs } from '../../data/db';
+import { DEFAULT_NOTIFICATION_AMOUNTS_ML } from '../../domain/day-notification';
 import { deviceTimeZone, utcToLocalDate } from '../../domain/time';
 import type { LocalDate } from '../../domain/types';
 import {
@@ -10,6 +12,13 @@ import {
   type WaterSettings,
   type WaterWindow,
 } from '../../domain/water';
+import { syncDayNotification } from '../../pwa/notification-sync';
+import {
+  closeDayNotification,
+  notificationSupport,
+  requestNotificationPermission,
+  showDayNotification,
+} from '../../pwa/notifications';
 import { parseList } from '../components/time-list-input';
 import type { ScreenProps } from '../tabs';
 import './health.css';
@@ -78,8 +87,188 @@ async function loadWater(data: DataLayer): Promise<{ loaded: Loaded; form?: Form
   return { loaded: { date, totalMl, settings }, form };
 }
 
+/** Inteiro de ml maior que zero, ou `undefined`. */
+function readAmount(text: string): number | undefined {
+  const value = toNumber(text);
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+const PERMISSION_DENIED =
+  'Sem a permissão de notificação, o app não consegue mostrar a água na barra. Libere em Configurações do Android › Apps › Rotina › Notificações (o caminho pode variar conforme o fabricante), ou nas permissões do site no navegador, e toque de novo.';
+
+/**
+ * H21: Água na barra de notificações. A permissão só é pedida no toque do botão.
+ * No iPhone (sem botões na notificação) fica só a explicação e o atalho.
+ */
+function NotificationBar({ data }: ScreenProps) {
+  const [support] = useState(notificationSupport);
+  const [amounts, setAmounts] = useState<[string, string]>([
+    String(DEFAULT_NOTIFICATION_AMOUNTS_ML[0]),
+    String(DEFAULT_NOTIFICATION_AMOUNTS_ML[1]),
+  ]);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [enabled, setEnabled] = useState(false);
+
+  useEffect(() => {
+    if (support !== 'supported') return;
+    let active = true;
+    data.profile
+      .get()
+      .then((profile) => {
+        if (!active) return;
+        const saved = profile?.dayNotification?.amountsMl;
+        if (saved) setAmounts([String(saved[0]), String(saved[1])]);
+        setEnabled(profile?.dayNotification?.enabled === true);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [data, support]);
+
+  if (support === 'unsupported') return null;
+
+  function updateAmount(index: 0 | 1) {
+    return (e: Event) => {
+      const value = (e.currentTarget as HTMLInputElement).value;
+      setAmounts((current) => (index === 0 ? [value, current[1]] : [current[0], value]));
+      setError(null);
+      setStatus('');
+    };
+  }
+
+  async function show(): Promise<void> {
+    if (busy) return;
+    const first = readAmount(amounts[0]);
+    const second = readAmount(amounts[1]);
+    setStatus('');
+    if (first === undefined || second === undefined) {
+      setError('Cada botão precisa de uma quantidade inteira em ml, maior que zero.');
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    try {
+      // Pedido logo no toque, antes de qualquer leitura do banco.
+      const permission = Notification.permission === 'granted' ? 'granted' : await requestNotificationPermission();
+      if (permission !== 'granted') {
+        setError(PERMISSION_DENIED);
+        return;
+      }
+      const profile = await data.profile.get();
+      const prefs: DayNotificationPrefs = {
+        enabled: true,
+        amountsMl: [first, second],
+        hideDetails: profile?.dayNotification?.hideDetails ?? true,
+      };
+      await data.profile.update({ dayNotification: prefs });
+      setEnabled(true);
+      const nowUtc = new Date().toISOString();
+      const today = utcToLocalDate(nowUtc, profile?.timeZoneId ?? deviceTimeZone());
+      await showDayNotification(await data.daySummary.notificationState(today, nowUtc), nowUtc);
+      setStatus('Notificação mostrada na barra.');
+    } catch {
+      setError('Não foi possível mostrar a notificação. Tente de novo.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function hide(): Promise<void> {
+    if (busy) return;
+    setError(null);
+    setStatus('');
+    setBusy(true);
+    try {
+      const current = (await data.profile.get())?.dayNotification;
+      const prefs: DayNotificationPrefs = {
+        enabled: false,
+        amountsMl: current?.amountsMl ?? [DEFAULT_NOTIFICATION_AMOUNTS_ML[0], DEFAULT_NOTIFICATION_AMOUNTS_ML[1]],
+        hideDetails: current?.hideDetails ?? true,
+      };
+      await data.profile.update({ dayNotification: prefs });
+      setEnabled(false);
+      // Sem esperar: o SW pode demorar a responder, e a preferência já está desligada no banco.
+      closeDayNotification().catch(() => undefined);
+      setStatus('Notificação tirada da barra.');
+    } catch {
+      setError('Não foi possível tirar a notificação da barra. Tente de novo.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section class="water__notification" aria-labelledby="agua-barra-titulo">
+      <h2 id="agua-barra-titulo" class="section-title">
+        Barra de notificações
+      </h2>
+      {support === 'no_actions' ? (
+        <p class="muted">
+          No iPhone, a notificação do app não tem botões, então não dá para somar água por ela. Para registrar rápido,
+          adicione o app à tela de início e abra por lá.
+        </p>
+      ) : (
+        <>
+          <p class="muted">
+            Uma notificação fixa no topo mostra a água de hoje, com 2 botões para somar sem abrir o app. Tocar no texto
+            abre o app em Água.
+          </p>
+          <ul class="muted">
+            <li>São no máximo 2 botões, e não dá para digitar outra quantidade na notificação.</li>
+            <li>Você pode dispensar a notificação arrastando. Ela volta ao abrir o app ou ao tocar aqui de novo.</li>
+            <li>Na virada do dia, o total recomeça do zero no primeiro toque do dia novo.</li>
+          </ul>
+          <div class="form__row">
+            <div class="field">
+              <label for="agua-barra-1">Primeiro botão (ml)</label>
+              <input
+                id="agua-barra-1"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                value={amounts[0]}
+                onInput={updateAmount(0)}
+              />
+            </div>
+            <div class="field">
+              <label for="agua-barra-2">Segundo botão (ml)</label>
+              <input
+                id="agua-barra-2"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                value={amounts[1]}
+                onInput={updateAmount(1)}
+              />
+            </div>
+          </div>
+          {error && (
+            <p role="alert" class="notice">
+              {error}
+            </p>
+          )}
+          <button type="button" class="btn" disabled={busy} onClick={() => void show()}>
+            Mostrar na barra de notificações
+          </button>
+          {enabled && (
+            <button type="button" class="btn" disabled={busy} onClick={() => void hide()}>
+              Tirar da barra de notificações
+            </button>
+          )}
+          <p role="status" class="muted">
+            {status}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Água (H3): janela de lembretes, registro rápido, total do dia e meta pessoal opcional. */
-export function WaterScreen({ data }: ScreenProps) {
+export function WaterScreen({ data, refreshKey }: ScreenProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [form, setForm] = useState<Form>(DEFAULT_FORM);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -95,21 +284,25 @@ export function WaterScreen({ data }: ScreenProps) {
     if (withForm && next.form) setForm(next.form);
   }, [data]);
 
+  // O formulário vem só da primeira leitura: leituras seguintes (`refreshKey`) trazem
+  // o total e a configuração salva sem apagar o que a pessoa estiver digitando.
+  const formLoaded = useRef(false);
   useEffect(() => {
     let active = true;
     loadWater(data)
       .then((next) => {
         if (!active) return;
         setLoaded(next.loaded);
-        if (next.form) setForm(next.form);
+        if (!formLoaded.current && next.form) setForm(next.form);
+        formLoaded.current = true;
       })
       .catch(() => {
-        if (active) setLoadError('Não foi possível carregar a água. Tente abrir a aba de novo.');
+        if (active && !formLoaded.current) setLoadError('Não foi possível carregar a água. Tente abrir a aba de novo.');
       });
     return () => {
       active = false;
     };
-  }, [data]);
+  }, [data, refreshKey]);
 
   if (!loaded) {
     return (
@@ -168,6 +361,7 @@ export function WaterScreen({ data }: ScreenProps) {
       });
       await reload(false);
       setStatus(`${amountMl} ml registrados.`);
+      void syncDayNotification(data, new Date().toISOString());
     } catch {
       setSaveError('Não foi possível salvar o registro. Tente de novo.');
     } finally {
@@ -283,6 +477,8 @@ export function WaterScreen({ data }: ScreenProps) {
           </button>
         </div>
       </form>
+
+      <NotificationBar data={data} />
     </section>
   );
 }

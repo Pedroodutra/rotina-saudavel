@@ -33,9 +33,9 @@ export function dataNeedText(need: DataNeed): string {
         : `Faltam ${need.remaining} dias válidos (com o dia completo marcado) para a primeira calibração.`;
     case 'more_weigh_ins':
       return need.remaining === 1
-        ? 'Falta 1 pesagem nos últimos 28 dias.'
-        : `Faltam ${need.remaining} pesagens nos últimos 28 dias.`;
+        ? 'Falta 1 pesagem na mesma condição nos últimos 28 dias.'
+        : `Faltam ${need.remaining} pesagens na mesma condição nos últimos 28 dias.`;
     case 'spread_weigh_ins':
-      return `Distribua as pesagens por mais ${need.daysRemaining} ${need.daysRemaining === 1 ? 'dia' : 'dias'}, para a primeira e a última ficarem mais afastadas.`;
+      return `Distribua as pesagens na mesma condição por mais ${need.daysRemaining} ${need.daysRemaining === 1 ? 'dia' : 'dias'}, para a primeira e a última ficarem mais afastadas.`;
   }
 }

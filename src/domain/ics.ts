@@ -12,6 +12,12 @@ export interface IcsSource {
   plan: RecurrencePlan;
   /** Título real (ex.: nome do medicamento). Só usado se `showDetails` for true. */
   title: string;
+  /**
+   * Corte 3 (H22): vários VALARM no mesmo evento, em minutos antes (ex.: [15, 5, 0]).
+   * Ausente = um único VALARM com `IcsOptions.alarmMinutesBefore` (comportamento antigo).
+   * Valores repetidos geram um VALARM só; lista vazia = evento sem lembrete.
+   */
+  alarmsMinutesBefore?: readonly number[];
 }
 
 export interface IcsOptions {
@@ -144,6 +150,16 @@ function alarmTrigger(minutesBefore: number): string {
   return m === 0 ? 'PT0M' : `-PT${m}M`;
 }
 
+/** Gatilhos do evento, na ordem dada e sem repetição. */
+function alarmTriggers(source: IcsSource, options: IcsOptions): string[] {
+  return [...new Set((source.alarmsMinutesBefore ?? [options.alarmMinutesBefore]).map(alarmTrigger))];
+}
+
+/** VALARM silencioso (ACTION:DISPLAY, sem som). */
+function alarmLines(trigger: string, text: string): string[] {
+  return ['BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER:${trigger}`, `DESCRIPTION:${text}`, 'END:VALARM'];
+}
+
 function eventLines(
   source: IcsSource,
   start: LocalDate,
@@ -161,11 +177,7 @@ function eventLines(
     `DTSTART;TZID=${plan.timeZoneId}:${compactDate(start)}T${compactTime(time)}00`,
     ...(rule === undefined ? [] : [`RRULE:${rule}`]),
     `SUMMARY:${text}`,
-    'BEGIN:VALARM',
-    'ACTION:DISPLAY',
-    `TRIGGER:${alarmTrigger(options.alarmMinutesBefore)}`,
-    `DESCRIPTION:${text}`,
-    'END:VALARM',
+    ...alarmTriggers(source, options).flatMap((trigger) => alarmLines(trigger, text)),
     'END:VEVENT',
   ];
 }
@@ -190,7 +202,8 @@ function isExportable(plan: RecurrencePlan): boolean {
  * - DTSTART com TZID do plano; RRULE simples: daily → FREQ=DAILY,
  *   weekly_days → FREQ=WEEKLY;BYDAY=…, interval_days → FREQ=DAILY;INTERVAL=N,
  *   daily_window → um evento diário por horário da janela, once → sem RRULE;
- * - UNTIL quando houver `endDate`; VALARM ACTION:DISPLAY;
+ * - UNTIL quando houver `endDate`; VALARM ACTION:DISPLAY (um por valor de
+ *   `alarmsMinutesBefore`, ou um só com `alarmMinutesBefore`);
  * - linhas CRLF, dobradas em 75 octetos, texto escapado.
  *
  * Planos desligados ou inválidos (regra, fuso, datas ou ID fora de `[A-Za-z0-9_-]`)

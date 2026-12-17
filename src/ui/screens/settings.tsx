@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
 import { MAX_BACKUP_FILE_CHARS } from '../../data/backup-service';
+import type { DayNotificationPrefs } from '../../data/db';
+import { EventQueueClearError } from '../../data/delete-service';
 import { buildAlarmLink, IOS_SHORTCUT_NAME, type AlarmPlatform } from '../../domain/alarm';
 import { BackupError, type BackupErrorReason } from '../../domain/backup';
 import { buildIcs, GENERIC_REMINDER_TEXT, scheduleFingerprint, type IcsSource } from '../../domain/ics';
 import { CONSENT_TEXTS } from '../../domain/consent';
+import { DEFAULT_NOTIFICATION_AMOUNTS_ML } from '../../domain/day-notification';
+import { DEFAULT_WEIGH_IN_PROMPT, type WeighInPrompt } from '../../domain/post-workout';
 import type { DataModule, LocalTime, RecurrencePlan, RecurrenceRule } from '../../domain/types';
 import { waterWindowTimes } from '../../domain/water';
+import { syncDayNotification } from '../../pwa/notification-sync';
+import { closeDayNotification } from '../../pwa/notifications';
 import { ConsentDialog } from '../components/consent-dialog';
 import { SettingsConfirm } from '../components/settings-confirm';
 import { deliverFile, type DeliveryResult } from '../share';
@@ -30,6 +36,24 @@ const ICS_FILE_NAME = 'rotina-saudavel-lembretes.ics';
  * (bytes ≥ caracteres, então o limite em bytes nunca deixa passar um texto maior que o do serviço).
  */
 const MAX_BACKUP_FILE_BYTES = MAX_BACKUP_FILE_CHARS;
+/** Quanto "Excluir tudo" espera o SW fechar a notificação antes de recarregar. */
+const CLOSE_NOTIFICATION_TIMEOUT_MS = 1000;
+
+/** Fecha a notificação do dia antes do reload; falha ou SW sem resposta não impedem o reload. */
+async function closeNotificationBeforeReload(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, CLOSE_NOTIFICATION_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([closeDayNotification(), timeout]);
+  } catch {
+    // A notificação é um extra; os dados já foram excluídos.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const IMPORT_TOO_BIG = 'Este arquivo é grande demais para ser um backup do app (limite de 50 MB). Seus dados atuais não mudaram.';
 
 interface MedicationAlarms {
@@ -47,7 +71,18 @@ interface Loaded {
   medications: MedicationAlarms[];
   cycleEnabled: boolean;
   energyEnabled: boolean;
+  // corte 3
+  hasMeals: boolean;
+  weighInPrompt: WeighInPrompt;
+  streakEnabled: boolean;
+  hideNotificationDetails: boolean;
 }
+
+const WEIGH_IN_OPTIONS: ReadonlyArray<{ value: WeighInPrompt; label: string }> = [
+  { value: 'every_workout', label: 'Sempre' },
+  { value: 'weekly', label: 'Uma vez por semana' },
+  { value: 'off', label: 'Nunca' },
+];
 
 type OptionalModule = 'cycle' | 'energy';
 type DeleteTarget = DataModule | 'all';
@@ -153,6 +188,11 @@ export function detectPlatform(userAgent: string = navigator.userAgent): AlarmPl
   return 'other';
 }
 
+/** Os campos de `from` que aparecem em `keys` (para desfazer uma mudança otimista). */
+function pick(from: Loaded, keys: Partial<Loaded>): Partial<Loaded> {
+  return Object.fromEntries(Object.keys(keys).map((k) => [k, from[k as keyof Loaded]])) as Partial<Loaded>;
+}
+
 function ruleTimes(rule: RecurrenceRule): LocalTime[] {
   if (rule.type === 'once') return [rule.time];
   if (rule.type === 'daily_window') return waterWindowTimes(rule);
@@ -160,17 +200,24 @@ function ruleTimes(rule: RecurrenceRule): LocalTime[] {
 }
 
 async function loadSettings(data: DataLayer): Promise<Loaded> {
-  const [profile, water, medications, cycleEnabled, energyEnabled] = await Promise.all([
+  const [profile, water, medications, cycleEnabled, energyEnabled, meals] = await Promise.all([
     data.profile.get(),
     data.water.getConfig(),
     data.medication.listActive(),
     data.cycle.isEnabled(),
     data.energy.isEnabled(),
+    data.mealSchedule.list(),
   ]);
-  const plans: RecurrencePlan[] = [...(water ? [water.plan] : []), ...medications.map((m) => m.recurrence)];
+  const plans: RecurrencePlan[] = [
+    ...(water ? [water.plan] : []),
+    ...medications.map((m) => m.recurrence),
+    // Os lembretes da refeição também vão no arquivo: mudar só eles também pede "exporte de novo".
+    ...meals.map(({ schedule, plan }) => ({ ...plan, id: `${plan.id}~${schedule.remindersMinutesBefore.join('.')}` })),
+  ];
   const icsSources: IcsSource[] = [
     ...(water ? [{ plan: water.plan, title: WATER_TITLE }] : []),
     ...medications.map(({ plan, recurrence }) => ({ plan: recurrence, title: plan.name })),
+    ...meals.map(({ schedule, plan }) => ({ plan, title: schedule.label, alarmsMinutesBefore: schedule.remindersMinutesBefore })),
   ];
   return {
     showDetails: profile?.showReminderDetails ?? false,
@@ -183,6 +230,10 @@ async function loadSettings(data: DataLayer): Promise<Loaded> {
       .map(({ plan, recurrence }) => ({ planId: plan.id, name: plan.name, times: ruleTimes(recurrence.rule) })),
     cycleEnabled,
     energyEnabled,
+    hasMeals: meals.length > 0,
+    weighInPrompt: profile?.weighInPrompt ?? DEFAULT_WEIGH_IN_PROMPT,
+    streakEnabled: profile?.streakEnabled ?? false,
+    hideNotificationDetails: profile?.dayNotification?.hideDetails ?? true,
   };
 }
 
@@ -211,6 +262,10 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
   const [deleteStatus, setDeleteStatus] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  /** "Excluir tudo" apagou o banco, mas a fila de eventos do SW ficou: oferece "Tentar de novo". */
+  const [queueRetry, setQueueRetry] = useState(false);
+
+  const [prefsError, setPrefsError] = useState<string | null>(null);
 
   const [moduleStatus, setModuleStatus] = useState<string | null>(null);
   const [moduleError, setModuleError] = useState<string | null>(null);
@@ -268,9 +323,44 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
     }
   }
 
+  /** Grava uma preferência do corte 3 já mostrada na tela; falha ⇒ aviso e o valor anterior volta. */
+  async function savePreference(next: Partial<Loaded>, write: () => Promise<void>): Promise<void> {
+    const previous = state;
+    setPrefsError(null);
+    setLoaded({ ...previous, ...next });
+    try {
+      await write();
+    } catch {
+      setLoaded((current) => (current ? { ...current, ...pick(previous, next) } : current));
+      setPrefsError('Não foi possível salvar a preferência. Tente de novo.');
+    }
+  }
+
+  function setWeighIn(value: WeighInPrompt): Promise<void> {
+    return savePreference({ weighInPrompt: value }, () => data.profile.update({ weighInPrompt: value }));
+  }
+
+  function setStreak(enabled: boolean): Promise<void> {
+    return savePreference({ streakEnabled: enabled }, () => data.profile.update({ streakEnabled: enabled }));
+  }
+
+  function setHideNotificationDetails(hideDetails: boolean): Promise<void> {
+    return savePreference({ hideNotificationDetails: hideDetails }, async () => {
+      const current = (await data.profile.get())?.dayNotification;
+      const prefs: DayNotificationPrefs = {
+        enabled: current?.enabled ?? false,
+        amountsMl: current?.amountsMl ?? [DEFAULT_NOTIFICATION_AMOUNTS_ML[0], DEFAULT_NOTIFICATION_AMOUNTS_ML[1]],
+        hideDetails,
+      };
+      await data.profile.update({ dayNotification: prefs });
+      // Refaz a notificação já mostrada com o novo `hideDetails` (nunca lança).
+      if (prefs.enabled) await syncDayNotification(data, new Date().toISOString());
+    });
+  }
+
   async function exportCalendar(): Promise<void> {
     if (state.icsSources.length === 0) {
-      setIcsStatus('Nada para exportar ainda: configure a água ou um remédio primeiro.');
+      setIcsStatus('Nada para exportar ainda: configure a água, um remédio ou um horário de refeição primeiro.');
       return;
     }
     setIcsBusy(true);
@@ -388,11 +478,16 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
     try {
       if (target === 'all') {
         await data.deletion.deleteEverything();
+        await closeNotificationBeforeReload();
         reload();
         return;
       }
       await data.deletion.deleteModule(target);
-    } catch {
+    } catch (error) {
+      if (error instanceof EventQueueClearError) {
+        showQueueRetry();
+        return;
+      }
       setDeleteError('Não foi possível excluir os dados. Nada foi alterado.');
       setDeleteBusy(false);
       setPending(null);
@@ -414,6 +509,27 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
       setDeleteBusy(false);
       setPending(null);
     }
+  }
+
+  function showQueueRetry(): void {
+    setQueueRetry(true);
+    setDeleteError(
+      'Seus dados foram excluídos, mas os toques guardados da notificação ainda não foram apagados. Toque em “Tentar de novo”.',
+    );
+    setDeleteBusy(false);
+    setPending(null);
+  }
+
+  async function retryQueue(): Promise<void> {
+    setDeleteBusy(true);
+    try {
+      await data.deletion.clearEventQueue();
+    } catch {
+      showQueueRetry();
+      return;
+    }
+    await closeNotificationBeforeReload();
+    reload();
   }
 
   async function setModuleEnabled(module: OptionalModule, enabled: boolean): Promise<void> {
@@ -473,8 +589,8 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
       <section class="settings__section" aria-labelledby="ajustes-lembretes">
         <h2 id="ajustes-lembretes">Lembretes no Calendário</h2>
         <p class="muted">
-          Com o app fechado, quem avisa é o Calendário do celular. Exporte os horários de água e remédios e abra o
-          arquivo no Calendário.
+          Com o app fechado, quem avisa é o Calendário do celular. Exporte os horários de água, remédios e refeições e
+          abra o arquivo no Calendário.
         </p>
         <label class="settings__check">
           <input
@@ -489,6 +605,11 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
           Desligado, o lembrete diz só “{GENERIC_REMINDER_TEXT}”. Ligado, mostra o nome do remédio para quem vir a
           tela do celular.
         </p>
+        {state.hasMeals && (
+          <p class="muted settings__hint">
+            Cada refeição vai com os lembretes escolhidos no horário dela. Exporte de novo se mudar os horários.
+          </p>
+        )}
         {icsOutdated && (
           <p class="notice settings__warning" role="status">
             Os horários mudaram desde a última exportação: exporte de novo e importe no Calendário.
@@ -500,6 +621,61 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
         <p role="status" class="settings__status">
           {icsStatus}
         </p>
+      </section>
+
+      <section class="settings__section" aria-labelledby="ajustes-notificacao">
+        <h2 id="ajustes-notificacao">Notificação do dia</h2>
+        <label class="settings__check">
+          <input
+            type="checkbox"
+            checked={state.hideNotificationDetails}
+            aria-describedby="ajustes-notificacao-dica"
+            onChange={(e) => void setHideNotificationDetails(e.currentTarget.checked)}
+          />
+          <span>Esconder detalhes na tela bloqueada</span>
+        </label>
+        <p id="ajustes-notificacao-dica" class="muted settings__hint">
+          O navegador não sabe se o celular está bloqueado. Por isso, ligado, a notificação mostra sempre só “Rotina”,
+          sem quantidades nem nome de refeição; os botões continuam funcionando. Para ver a notificação na tela
+          bloqueada do Android, abra Configurações › Notificações › Notificações na tela de bloqueio (o caminho pode
+          variar conforme o fabricante) e escolha mostrar as notificações.
+        </p>
+      </section>
+
+      <section class="settings__section" aria-labelledby="ajustes-acompanhamento">
+        <h2 id="ajustes-acompanhamento">Acompanhamento</h2>
+        <fieldset class="settings__fieldset">
+          <legend>Pesagem no fim do treino</legend>
+          {WEIGH_IN_OPTIONS.map(({ value, label }) => (
+            <label key={value} class="settings__check">
+              <input
+                type="radio"
+                name="ajustes-pesagem"
+                value={value}
+                checked={state.weighInPrompt === value}
+                onChange={() => void setWeighIn(value)}
+              />
+              <span>{label}</span>
+            </label>
+          ))}
+        </fieldset>
+        <label class="settings__check">
+          <input
+            type="checkbox"
+            checked={state.streakEnabled}
+            aria-describedby="ajustes-dias-dica"
+            onChange={(e) => void setStreak(e.currentTarget.checked)}
+          />
+          <span>Mostrar dias seguidos</span>
+        </label>
+        <p id="ajustes-dias-dica" class="muted settings__hint">
+          Conta os dias seguidos com algum registro. Fica desligado até você ligar.
+        </p>
+        {prefsError && (
+          <p role="alert" class="settings__error">
+            {prefsError}
+          </p>
+        )}
       </section>
 
       <section class="settings__section" aria-labelledby="ajustes-alarme">
@@ -742,6 +918,11 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
           <p role="alert" class="settings__error">
             {deleteError}
           </p>
+        )}
+        {queueRetry && (
+          <button type="button" class="btn btn--primary" disabled={deleteBusy} onClick={() => void retryQueue()}>
+            Tentar de novo
+          </button>
         )}
         <p role="status" class="settings__status">
           {deleteStatus}

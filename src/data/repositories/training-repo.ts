@@ -1,13 +1,22 @@
 import Dexie from 'dexie';
-import type { RotinaDB } from '../db';
+import type { RestTimerRecord, RotinaDB } from '../db';
 import type { IsoUtc, LocalDate } from '../../domain/types';
 import { deviceTimeZone, utcToLocalDate } from '../../domain/time';
 import { TRAINING_COMPLETED_XP, XP_RULES_VERSION, trainingRewardKey } from '../../domain/xp';
-import { closeTrainingOccurrence, initialQueueState, nextTrainingOccurrence } from '../../domain/training/queue';
+import {
+  advanceCountOfKey,
+  closeTrainingOccurrence,
+  initialQueueState,
+  nextTrainingOccurrence,
+} from '../../domain/training/queue';
 import { validateSetLog } from '../../domain/training/sets';
+import { finishRest as finishRestClock, type RestClock } from '../../domain/training/rest';
+import { carryoverTargets, cycleStartOf, extrasForDay } from '../../domain/training/session-progress';
 import type {
   ExerciseDefinition,
+  PlanExercise,
   RestTimer,
+  TrainingCarryover,
   SetLog,
   TrainingOccurrence,
   TrainingOutcome,
@@ -15,6 +24,7 @@ import type {
   WorkoutSession,
 } from '../../domain/training/types';
 import { INITIAL_EXERCISES } from '../seed/exercises';
+import { EXTENDED_EXERCISES } from '../seed/exercises-extended';
 import { XpRepository } from './xp-repo';
 
 export class TrainingRepository {
@@ -30,9 +40,23 @@ export class TrainingRepository {
    * continua arquivado, e exercícios próprios não são tocados.
    */
   async ensureCatalog(): Promise<void> {
+    await this.seedMissing(INITIAL_EXERCISES);
+  }
+
+  /**
+   * H19: catálogo inicial + ampliado (`EXTENDED_EXERCISES`), pelo mesmo mecanismo
+   * de ids estáveis. `ensureCatalog` continua semeando só os 12 iniciais (testes
+   * antigos fixam isso); a casca chama esta ao abrir o app.
+   */
+  async ensureFullCatalog(): Promise<void> {
+    await this.seedMissing([...INITIAL_EXERCISES, ...EXTENDED_EXERCISES]);
+  }
+
+  /** Grava só os ids que ainda não existem: nunca sobrescreve, desarquiva nem apaga. */
+  private async seedMissing(catalog: readonly ExerciseDefinition[]): Promise<void> {
     await this.db.transaction('rw', this.db.exercises, async () => {
-      const existing = await this.db.exercises.bulkGet(INITIAL_EXERCISES.map((e) => e.id));
-      const missing = INITIAL_EXERCISES.filter((_, i) => existing[i] === undefined);
+      const existing = await this.db.exercises.bulkGet(catalog.map((e) => e.id));
+      const missing = catalog.filter((_, i) => existing[i] === undefined);
       if (missing.length > 0) await this.db.exercises.bulkAdd(missing.map((e) => ({ ...e })));
     });
   }
@@ -237,12 +261,169 @@ export class TrainingRepository {
 
   /** Timer de descanso em andamento de uma sessão específica (ignora timers de outras sessões). */
   async getRunningRestTimerFor(sessionId: string): Promise<RestTimer | undefined> {
-    const record = await this.db.restTimers
+    const record = await this.runningRestRecordFor(sessionId);
+    return record ? { startedAtUtc: record.startedAtUtc, endsAtUtc: record.endsAtUtc } : undefined;
+  }
+
+  // ---- corte 3: execução na academia (H20) ----------------------------------
+
+  /**
+   * Descanso depois de uma série: grava o `RestClock` no registro de `restTimers`
+   * (campos novos opcionais) e, na 1ª série da sessão, `sessionRestSeconds`.
+   * Mantém `startedAtUtc`/`endsAtUtc` coerentes, porque `getRunningRestTimer` (antigo) os lê.
+   * Como `startRestTimer`, um descanso novo cancela o que estiver em andamento.
+   */
+  async startRestAfterSet(sessionId: string, setLogId: string, clock: RestClock, setAsSessionDefault: boolean): Promise<void> {
+    const { db } = this;
+    await db.transaction('rw', db.restTimers, db.workoutSessions, async () => {
+      await db.restTimers.where('status').equals('running').modify({ status: 'canceled' });
+      await db.restTimers.add({
+        id: crypto.randomUUID(),
+        sessionId,
+        setLogId,
+        status: 'running',
+        clock,
+        ...restTimerOf(clock),
+      });
+      if (setAsSessionDefault) await db.workoutSessions.update(sessionId, { sessionRestSeconds: clock.plannedSeconds });
+    });
+  }
+
+  /** Pausar, retomar, "+30 s" ou reiniciar: grava o novo estado do relógio em andamento. */
+  async updateRunningRest(sessionId: string, clock: RestClock): Promise<void> {
+    const { db } = this;
+    await db.transaction('rw', db.restTimers, async () => {
+      const record = await this.runningRestRecordFor(sessionId);
+      // Sem descanso em andamento (já encerrado, por exemplo): nada a atualizar.
+      if (!record) return;
+      await db.restTimers.update(record.id, { clock, ...restTimerOf(clock) });
+    });
+  }
+
+  /** Relógio em andamento da sessão (com pausas e acréscimos), se houver. */
+  async getRunningRestClock(sessionId: string): Promise<RestClock | undefined> {
+    return (await this.runningRestRecordFor(sessionId))?.clock;
+  }
+
+  /** Encerra o descanso e grava planejado/real/acréscimos na série que o originou. */
+  async finishRest(sessionId: string, nowUtc: IsoUtc): Promise<void> {
+    const { db } = this;
+    await db.transaction('rw', db.restTimers, db.setLogs, async () => {
+      const record = await this.runningRestRecordFor(sessionId);
+      if (!record) return;
+      if (!record.clock) {
+        // Timer antigo (`startRestTimer`), sem relógio: só encerra.
+        await db.restTimers.update(record.id, { status: 'completed' });
+        return;
+      }
+      const { clock, summary } = finishRestClock(record.clock, nowUtc);
+      await db.restTimers.update(record.id, { status: 'completed', clock });
+      if (record.setLogId !== undefined) {
+        await db.setLogs.update(record.setLogId, {
+          restPlannedSeconds: summary.plannedSeconds,
+          restActualSeconds: summary.actualSeconds,
+          restAddedSeconds: summary.addedSeconds,
+        });
+      }
+    });
+  }
+
+  /**
+   * "Passar para outro treino deste ciclo": grava as escolhas (ignora "não passar").
+   * Só aceita um treino que ainda vem neste ciclo, depois da origem, e que não tenha o
+   * mesmo exercício (senão as séries contariam duas vezes). Tudo ou nada: uma escolha
+   * inválida rejeita todas. Repetir (duplo toque) devolve o que já foi gravado.
+   */
+  async saveCarryovers(
+    fromSessionId: string,
+    choices: ReadonlyArray<{ exercise: PlanExercise; toDayId: string }>,
+    nowUtc: IsoUtc,
+  ): Promise<TrainingCarryover[]> {
+    const { db } = this;
+    return db.transaction('rw', [db.workoutSessions, db.trainingPlans, db.trainingQueue, db.trainingCarryovers], async () => {
+      const session = await db.workoutSessions.get(fromSessionId);
+      if (!session) throw new Error(`Sessão de treino não encontrada: ${fromSessionId}`);
+      if (choices.length === 0) return [];
+      const plan = await db.trainingPlans.get(session.planId);
+      if (!plan) throw new Error(`Plano de treino não encontrado: ${session.planId}`);
+      const fromDayIndex = plan.days.findIndex((d) => d.id === session.dayId);
+      const advanceCount = advanceCountOfKey(session.occurrenceKey);
+      if (fromDayIndex < 0 || advanceCount === undefined) {
+        throw new Error('O treino de origem não pertence mais ao plano.');
+      }
+      const state = (await db.trainingQueue.get(plan.id)) ?? initialQueueState(plan);
+      const cycleStartAdvance = cycleStartOf(state, plan, advanceCount);
+      const targets = carryoverTargets(plan, fromDayIndex);
+
+      const seen = new Set<string>();
+      for (const { exercise, toDayId } of choices) {
+        if (seen.has(exercise.exerciseId)) throw new Error(`Exercício escolhido duas vezes: ${exercise.exerciseId}`);
+        seen.add(exercise.exerciseId);
+        const target = targets.find((d) => d.id === toDayId);
+        if (!target) throw new Error(`Destino fora deste ciclo ou inexistente: ${toDayId}`);
+        if (target.exercises.some((e) => e.exerciseId === exercise.exerciseId)) {
+          throw new Error(`O treino ${target.label} já tem o exercício ${exercise.exerciseId}.`);
+        }
+      }
+
+      const existing = await db.trainingCarryovers.where('fromSessionId').equals(fromSessionId).toArray();
+      const result: TrainingCarryover[] = [];
+      const toAdd: TrainingCarryover[] = [];
+      for (const { exercise, toDayId } of choices) {
+        const saved = existing.find((c) => c.exerciseId === exercise.exerciseId);
+        if (saved) {
+          result.push(saved);
+          continue;
+        }
+        const carryover: TrainingCarryover = {
+          id: crypto.randomUUID(),
+          planId: plan.id,
+          cycleStartAdvance,
+          fromSessionId,
+          fromDayId: session.dayId,
+          toDayId,
+          exerciseId: exercise.exerciseId,
+          planned: { ...exercise },
+          status: 'pending',
+          createdAtUtc: nowUtc,
+        };
+        toAdd.push(carryover);
+        result.push(carryover);
+      }
+      if (toAdd.length > 0) await db.trainingCarryovers.bulkAdd(toAdd);
+      return result;
+    });
+  }
+
+  /**
+   * Extras pendentes da ocorrência (só do ciclo atual). Um extra cujo exercício já
+   * está no treino de destino (plano editado depois) não aparece.
+   */
+  async extrasFor(occurrence: TrainingOccurrence): Promise<TrainingCarryover[]> {
+    const { db } = this;
+    return db.transaction('r', [db.trainingPlans, db.trainingQueue, db.trainingCarryovers], async () => {
+      const plan = await db.trainingPlans.get(occurrence.planId);
+      const advanceCount = advanceCountOfKey(occurrence.occurrenceKey);
+      if (!plan || advanceCount === undefined) return [];
+      const day = plan.days.find((d) => d.id === occurrence.dayId);
+      if (!day) return [];
+      const state = (await db.trainingQueue.get(plan.id)) ?? initialQueueState(plan);
+      const cycleStartAdvance = cycleStartOf(state, plan, advanceCount);
+      const ofCycle = await db.trainingCarryovers
+        .where('[planId+cycleStartAdvance]')
+        .equals([plan.id, cycleStartAdvance])
+        .toArray();
+      const inDay = new Set(day.exercises.map((e) => e.exerciseId));
+      return extrasForDay(ofCycle, day.id, cycleStartAdvance).filter((c) => !inDay.has(c.exerciseId));
+    });
+  }
+
+  private async runningRestRecordFor(sessionId: string): Promise<RestTimerRecord | undefined> {
+    return this.db.restTimers
       .where('status')
       .equals('running')
       .filter((t) => t.sessionId === sessionId)
       .first();
-    return record ? { startedAtUtc: record.startedAtUtc, endsAtUtc: record.endsAtUtc } : undefined;
   }
 
   private async inProgressSessionFor(occurrenceKey: string): Promise<WorkoutSession | undefined> {
@@ -252,4 +433,18 @@ export class TrainingRepository {
       .filter((s) => s.status === 'in_progress')
       .first();
   }
+}
+
+/**
+ * Início e fim absolutos do relógio, como o timer antigo os lê: fim = início +
+ * planejado + acréscimos + pausas já fechadas (a pausa aberta não tem fim ainda).
+ */
+function restTimerOf(clock: RestClock): RestTimer {
+  const startMs = Date.parse(clock.startedAtUtc);
+  const closedPausesMs = clock.pauses.reduce(
+    (sum, p) => (p.endedAtUtc === undefined ? sum : sum + Math.max(0, Date.parse(p.endedAtUtc) - Date.parse(p.startedAtUtc))),
+    0,
+  );
+  const endsMs = startMs + (clock.plannedSeconds + clock.addedSeconds) * 1000 + closedPausesMs;
+  return { startedAtUtc: clock.startedAtUtc, endsAtUtc: new Date(endsMs).toISOString() };
 }

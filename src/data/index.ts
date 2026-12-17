@@ -12,6 +12,12 @@ import { FocusRepository } from './repositories/focus-repo';
 import { ConsentRepository } from './repositories/consent-repo';
 import { CycleRepository } from './repositories/cycle-repo';
 import { EnergyRepository } from './repositories/energy-repo';
+import { FoodCatalogRepository } from './repositories/food-catalog-repo';
+import { MealScheduleRepository } from './repositories/meal-schedule-repo';
+import { DaySummaryRepository } from './repositories/day-summary-repo';
+import { EvolutionRepository } from './repositories/evolution-repo';
+import { EventQueueDB } from './event-queue';
+import { EventConsolidator } from './event-consolidator';
 
 /**
  * Ponto único de montagem da camada de dados ("composition root").
@@ -33,12 +39,21 @@ export interface DataLayer {
   consent: ConsentRepository;
   cycle: CycleRepository;
   energy: EnergyRepository;
+  // corte 3
+  foodCatalog: FoodCatalogRepository;
+  mealSchedule: MealScheduleRepository;
+  daySummary: DaySummaryRepository;
+  evolution: EvolutionRepository;
+  /** Fila do service worker (IndexedDB separado) e a consolidação no banco principal. */
+  eventQueue: EventQueueDB;
+  events: EventConsolidator;
 }
 
-export function createDataLayer(db: RotinaDB = new RotinaDB()): DataLayer {
+export function createDataLayer(db: RotinaDB = new RotinaDB(), eventQueue: EventQueueDB = new EventQueueDB(`${db.name}-eventos`)): DataLayer {
   const cipher = new FieldCipher(db);
   const xp = new XpRepository(db);
   const consent = new ConsentRepository(db);
+  const energy = new EnergyRepository(db, cipher, consent);
   return {
     db,
     cipher,
@@ -47,12 +62,18 @@ export function createDataLayer(db: RotinaDB = new RotinaDB()): DataLayer {
     medication: new MedicationRepository(db, cipher),
     training: new TrainingRepository(db),
     backup: new BackupService(db, cipher),
-    deletion: new DeleteService(db),
+    deletion: new DeleteService(db, eventQueue),
     nutrition: new NutritionRepository(db),
     xp,
     focus: new FocusRepository(db, xp),
     consent,
     cycle: new CycleRepository(db, cipher, consent),
-    energy: new EnergyRepository(db, cipher, consent),
+    energy,
+    foodCatalog: new FoodCatalogRepository(db),
+    mealSchedule: new MealScheduleRepository(db),
+    daySummary: new DaySummaryRepository(db),
+    evolution: new EvolutionRepository(db, energy),
+    eventQueue,
+    events: new EventConsolidator(db, eventQueue),
   };
 }

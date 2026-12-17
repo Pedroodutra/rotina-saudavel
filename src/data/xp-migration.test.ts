@@ -94,7 +94,7 @@ describe('migração v1 → v2: XP retroativo', () => {
   it('abrir um banco v1 com a RotinaDB o leva para a versão 2', async () => {
     await criarBancoV1(SESSOES_MISTAS);
     const db = await abrirV2();
-    expect(db.verno).toBe(2);
+    expect(db.verno).toBe(3);
   });
 
   it('a migração mantém as sessões de treino do corte 1', async () => {
