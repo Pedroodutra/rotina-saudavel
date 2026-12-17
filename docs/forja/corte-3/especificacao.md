@@ -124,6 +124,16 @@ Aceite: Dado água do dia 1.000 ml, quando concluo o treino e escolho 500 ml, en
 
 Aceite: Dado supino com 40 kg × 10 em 01/10 e 50 kg × 8 em 26/11, quando abro Evolução → Força → Supino, então vejo as duas marcas, a força estimada de cada uma com a fórmula indicada e a frase descritiva, sem nenhum adjetivo de avaliação.
 
+## Próximo corte (4): identidade visual
+
+Feito só depois que H16 a H25 estiverem implementados e testados.
+
+- Pesquisar os padrões de apps de treino, dieta e água (navegação, cartões, gráficos, feedback de toque) e aplicar os que funcionam, com desenho próprio: sem copiar logotipo, ícones, ilustrações ou mascote de outro app.
+- Cor por área: Treino vermelho, Água azul, Alimentação em arco-íris (cada grupo de alimento com sua cor), Foco e Perfil com cores próprias. Contraste mínimo WCAG AA nos dois temas.
+- Animações: trocar de aba arrastando a tela para o lado, transições de slide entre telas, animação ao registrar (água enchendo o copo, série concluída). Respeitar "reduzir movimento" do sistema.
+- Mascote animado original, que reage ao dia (comemora o treino concluído, bebe água junto), sem nunca cobrar ou culpar.
+- Limite: o bundle inicial continua ≤ 300 KB gzip, então o mascote e as animações são leves (SVG/CSS) e carregados sob demanda.
+
 ## Fora deste corte
 
 - Fotos ou vídeos dos exercícios.
