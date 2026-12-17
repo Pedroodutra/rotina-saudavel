@@ -37,7 +37,7 @@ export async function backfillTrainingXp(
         module: 'training',
         activityRefId: session.planId,
         sourceRef: session.id,
-        localDate: utcToLocalDate(session.endedAtUtc ?? session.startedAtUtc, timeZoneId),
+        localDate: safeLocalDate([session.endedAtUtc, session.startedAtUtc, nowUtc], timeZoneId),
         xpAmount: TRAINING_COMPLETED_XP,
         ruleId: XP_RULES_VERSION,
         createdAtUtc: nowUtc,
@@ -48,4 +48,20 @@ export async function backfillTrainingXp(
   }
   if (awards.length > 0) await xpLedger.bulkAdd(awards);
   return awards.length;
+}
+
+/**
+ * Primeira data válida da lista. Um registro antigo com data corrompida não pode
+ * abortar o `upgrade` (o app deixaria de abrir); nesse caso vale a data de `nowUtc`.
+ */
+function safeLocalDate(candidates: readonly (string | undefined)[], timeZoneId: string): string {
+  for (const utc of candidates) {
+    if (utc === undefined) continue;
+    try {
+      return utcToLocalDate(utc as IsoUtc, timeZoneId);
+    } catch {
+      // data inválida: tenta a próxima
+    }
+  }
+  throw new Error('Nenhuma data válida para o XP retroativo.');
 }
