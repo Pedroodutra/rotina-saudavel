@@ -13,6 +13,10 @@ interface SetLoggerProps {
   sessionId: string;
   busy: boolean;
   onLog: (entry: SetEntry) => Promise<boolean>;
+  /** Todas as séries de trabalho planejadas já feitas nesta sessão (H20). */
+  done?: boolean;
+  /** Veio de outro treino deste ciclo (H20). */
+  extra?: boolean;
 }
 
 const KG_FMT = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
@@ -45,12 +49,23 @@ function plannedRange(plan: PlanExercise): string {
   return '';
 }
 
-/** Registrador de séries de um exercício: pré-preenche com os últimos valores de trabalho. */
-export function SetLogger({ exercise, planExercise, history, sessionId, busy, onLog }: SetLoggerProps) {
+/** Repetições planejadas para pré-preencher sem histórico (o começo da faixa). */
+function plannedReps(plan: PlanExercise): number | undefined {
+  return plan.repMin ?? plan.repMax;
+}
+
+/**
+ * Registrador de séries de um exercício: pré-preenche com os últimos valores de
+ * trabalho ou, sem histórico, com as repetições planejadas.
+ */
+export function SetLogger({ exercise, planExercise, history, sessionId, busy, onLog, done = false, extra = false }: SetLoggerProps) {
   const mode = exercise.trackingMode;
   const [last] = useState(() => suggestLastValues(history, exercise.id));
   const [load, setLoad] = useState(() => kgField(last?.loadGrams));
-  const [reps, setReps] = useState(() => (last?.reps === undefined ? '' : String(last.reps)));
+  const [reps, setReps] = useState(() => {
+    const initial = last ? last.reps : plannedReps(planExercise);
+    return initial === undefined ? '' : String(initial);
+  });
   const [duration, setDuration] = useState(() =>
     last?.durationSeconds === undefined ? '' : String(last.durationSeconds),
   );
@@ -94,8 +109,16 @@ export function SetLogger({ exercise, planExercise, history, sessionId, busy, on
   }
 
   return (
-    <fieldset class="card set-logger">
+    <fieldset class={done ? 'card set-logger set-logger--done' : 'card set-logger'}>
       <legend class="set-logger__legend">{exercise.name}</legend>
+      {(extra || done) && (
+        <p class="set-logger__tags">
+          {/* Espaços entre os selos: o texto não gruda no nome nem no plano. */}{' '}
+          {extra && <span class="tag">extra deste ciclo</span>}
+          {extra && done && ' '}
+          {done && <span class="tag tag--done">Feito</span>}{' '}
+        </p>
+      )}
       <p class="card__detail">
         Plano: {planExercise.plannedSets} séries{plannedRange(planExercise)}
         {planExercise.restSeconds !== undefined && ` · descanso ${planExercise.restSeconds} s`}

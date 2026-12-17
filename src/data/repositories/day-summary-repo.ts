@@ -1,5 +1,10 @@
 import { buildDaySummary, type DaySummary, type DaySummaryInput } from '../../domain/day-summary';
-import type { DayNotificationState } from '../../domain/day-notification';
+import {
+  DEFAULT_NOTIFICATION_AMOUNTS_ML,
+  type DayNotificationState,
+  type NotificationMeal,
+} from '../../domain/day-notification';
+import { mealTimeLabel } from '../../domain/meal-schedule';
 import { streakOf, type Streak } from '../../domain/streak';
 import { expandPlan } from '../../domain/recurrence';
 import { deviceTimeZone, isLocalDate, utcToLocalDate } from '../../domain/time';
@@ -13,6 +18,21 @@ import { WaterRepository } from './water-repo';
 function assertLocalDate(date: LocalDate): void {
   if (!isLocalDate(date)) throw new Error(`Data inválida: "${date}" (use AAAA-MM-DD).`);
 }
+
+/** Tabelas lidas pelo resumo do dia (e pela notificação, que o inclui). */
+const SUMMARY_TABLES = [
+  'profile',
+  'waterSettings',
+  'waterLogs',
+  'mealSchedules',
+  'recurrencePlans',
+  'mealDayStatus',
+  'workoutSessions',
+  'medicationPlans',
+  'medicationLogs',
+  'trainingPlans',
+  'trainingQueue',
+] as const;
 
 /**
  * Junta água, refeições com horário, remédios e treino do dia (H23) e monta o
@@ -30,25 +50,13 @@ export class DaySummaryRepository {
     this.trainingRepo = new TrainingRepository(db);
   }
 
-  /** `nowUtc` fica na assinatura para a notificação (T-323); o resumo só depende do dia. */
+  /** O resumo só depende do dia; `nowUtc` fica por simetria com `notificationState`. */
   async summary(date: LocalDate, _nowUtc: IsoUtc): Promise<DaySummary> {
     assertLocalDate(date);
     const { db } = this;
     const input = await db.transaction(
       'r',
-      [
-        db.profile,
-        db.waterSettings,
-        db.waterLogs,
-        db.mealSchedules,
-        db.recurrencePlans,
-        db.mealDayStatus,
-        db.workoutSessions,
-        db.medicationPlans,
-        db.medicationLogs,
-        db.trainingPlans,
-        db.trainingQueue,
-      ],
+      SUMMARY_TABLES.map((t) => db.table(t)),
       async (): Promise<DaySummaryInput> => {
         const timeZoneId = await this.timeZone();
         return {
@@ -91,9 +99,36 @@ export class DaySummaryRepository {
   }
 
   /** Estado da notificação do dia (preferências + resumo + refeições pendentes). */
-  async notificationState(_date: LocalDate, _nowUtc: IsoUtc): Promise<DayNotificationState> {
-    // SCAFFOLD: substituir em T-323
-    throw new Error('não implementado');
+  async notificationState(date: LocalDate, nowUtc: IsoUtc): Promise<DayNotificationState> {
+    assertLocalDate(date);
+    const { db } = this;
+    // Uma transação só (o `summary` entra nela): resumo e refeições do mesmo instante.
+    return db.transaction('r', SUMMARY_TABLES.map((t) => db.table(t)), async (): Promise<DayNotificationState> => {
+      const profile = await db.profile.get('singleton');
+      const timeZoneId = profile?.timeZoneId ?? deviceTimeZone();
+      const prefs = profile?.dayNotification;
+      const summary = await this.summary(date, nowUtc);
+      const water = await this.water(date, timeZoneId);
+      const meals = (await this.meals.day(date))
+        .flatMap((m): NotificationMeal[] =>
+          (m.state === 'pending' || m.state === 'postponed') && m.dueAtUtc !== undefined
+            ? [{ scheduleId: m.schedule.id, label: m.displayLabel, time: mealTimeLabel(m, timeZoneId), dueAtUtc: m.dueAtUtc }]
+            : [],
+        )
+        .sort((a, b) => Date.parse(a.dueAtUtc) - Date.parse(b.dueAtUtc));
+      return {
+        version: 1,
+        localDate: date,
+        timeZoneId,
+        waterTotalMl: water.totalMl,
+        ...(water.goalMl !== undefined ? { waterGoalMl: water.goalMl } : {}),
+        amountsMl: prefs ? [prefs.amountsMl[0], prefs.amountsMl[1]] : DEFAULT_NOTIFICATION_AMOUNTS_ML,
+        meals,
+        ...(summary.pendingLine !== undefined ? { pendingLine: summary.pendingLine } : {}),
+        hideDetails: prefs?.hideDetails ?? true,
+        updatedAtUtc: nowUtc,
+      };
+    });
   }
 
   // ---- internos (chamados dentro de uma transação que já inclui as tabelas) ----

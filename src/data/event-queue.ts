@@ -32,8 +32,23 @@ export function eventOccurrenceKey(eventId: string): string {
   return `notif:${eventId}`;
 }
 
-/** Usado pelo SW e pelos testes. */
-export async function enqueueEvent(_queue: EventQueueDB, _event: QueuedEvent): Promise<void> {
-  // SCAFFOLD: substituir em T-323
-  throw new Error('não implementado');
+function validateEvent(event: QueuedEvent): string[] {
+  const errors: string[] = [];
+  if (event.id.trim() === '') errors.push('O evento precisa de um id.');
+  if (event.type === 'water') {
+    if (!Number.isInteger(event.amountMl) || event.amountMl <= 0) {
+      errors.push('A quantidade de água deve ser um número inteiro de ml maior que zero.');
+    }
+  } else if (event.scheduleId.trim() === '') {
+    errors.push('O evento de refeição precisa do id do horário.');
+  }
+  if (Number.isNaN(Date.parse(event.occurredAtUtc))) errors.push('Instante do evento inválido.');
+  return errors;
+}
+
+/** Usado pelo SW e pelos testes. O mesmo id de novo substitui (o SW pode repetir). */
+export async function enqueueEvent(queue: EventQueueDB, event: QueuedEvent): Promise<void> {
+  const errors = validateEvent(event);
+  if (errors.length > 0) throw new Error(errors.join(' '));
+  await queue.events.put(event);
 }

@@ -1,3 +1,5 @@
+import { formatInTimeZone } from 'date-fns-tz';
+import { utcToLocalDate } from './time';
 import type { IsoUtc, LocalDate, LocalTime, TimeZoneId } from './types';
 
 /**
@@ -50,24 +52,87 @@ export interface DayNotificationContent {
   data: DayNotificationState;
 }
 
+const MEAL_WINDOW_MS = 15 * 60_000;
+const INT_FMT = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+
+function ml(value: number): string {
+  return `${INT_FMT.format(value)} ml`;
+}
+
+function hhmm(utc: IsoUtc, timeZoneId: TimeZoneId): string {
+  return formatInTimeZone(new Date(utc), timeZoneId, 'HH:mm');
+}
+
+/** Refeição pendente mais próxima com `dueAtUtc` em [agora, agora + 15 min]. */
+function upcomingMeal(meals: readonly NotificationMeal[], nowMs: number): NotificationMeal | undefined {
+  let best: { meal: NotificationMeal; due: number } | undefined;
+  for (const meal of meals) {
+    const due = Date.parse(meal.dueAtUtc);
+    if (due < nowMs || due - nowMs > MEAL_WINDOW_MS) continue;
+    if (best === undefined || due < best.due) best = { meal, due };
+  }
+  return best?.meal;
+}
+
 /**
  * Água fora das janelas de refeição; refeição a até 15 min ⇒ "Almoço às 12:30"
  * com "Já comi" / "Mais tarde". Sempre com "atualizado às HH:MM".
  */
-export function buildDayNotification(_state: DayNotificationState, _nowUtc: IsoUtc): DayNotificationContent {
-  // SCAFFOLD: substituir em T-323
-  throw new Error('não implementado');
+export function buildDayNotification(state: DayNotificationState, nowUtc: IsoUtc): DayNotificationContent {
+  const updated = `atualizado às ${hhmm(state.updatedAtUtc, state.timeZoneId)}`;
+  const meal = upcomingMeal(state.meals, Date.parse(nowUtc));
+  const base = { tag: DAY_NOTIFICATION_TAG, silent: true as const, data: state };
+
+  if (meal !== undefined) {
+    return {
+      ...base,
+      title: state.hideDetails
+        ? PRIVATE_NOTIFICATION_TITLE
+        : `${meal.label} às ${hhmm(meal.dueAtUtc, state.timeZoneId)}`,
+      body: updated,
+      actions: [
+        { action: encodeAction({ type: 'meal_eaten', scheduleId: meal.scheduleId }), title: 'Já comi' },
+        { action: encodeAction({ type: 'meal_later', scheduleId: meal.scheduleId }), title: 'Mais tarde' },
+      ],
+    };
+  }
+
+  const { waterTotalMl, waterGoalMl } = state;
+  const title = state.hideDetails
+    ? PRIVATE_NOTIFICATION_TITLE
+    : waterGoalMl !== undefined && waterGoalMl > 0
+      ? `Água hoje: ${INT_FMT.format(waterTotalMl)} de ${ml(waterGoalMl)}`
+      : `Água hoje: ${ml(waterTotalMl)}`;
+  const lines = !state.hideDetails && state.pendingLine ? [state.pendingLine, updated] : [updated];
+  return {
+    ...base,
+    title,
+    body: lines.join('\n'),
+    actions: state.amountsMl.map((amountMl) => ({
+      action: encodeAction({ type: 'water', amountMl }),
+      title: `+${ml(amountMl)}`,
+    })),
+  };
 }
+
+const ACTION_RE = /^(water|meal_eaten|meal_later):(.+)$/;
+const POSITIVE_INT_RE = /^[1-9]\d*$/;
 
 /** Codifica/decodifica o `action` dos botões ("water:250", "meal_eaten:<id>"). */
-export function encodeAction(_action: NotificationAction): string {
-  // SCAFFOLD: substituir em T-323
-  throw new Error('não implementado');
+export function encodeAction(action: NotificationAction): string {
+  return action.type === 'water' ? `water:${action.amountMl}` : `${action.type}:${action.scheduleId}`;
 }
 
-export function decodeAction(_raw: string): NotificationAction | undefined {
-  // SCAFFOLD: substituir em T-323
-  throw new Error('não implementado');
+export function decodeAction(raw: string): NotificationAction | undefined {
+  const match = ACTION_RE.exec(raw);
+  if (!match) return undefined;
+  const [, type, value] = match as unknown as [string, NotificationAction['type'], string];
+  if (type === 'water') {
+    if (!POSITIVE_INT_RE.test(value)) return undefined;
+    const amountMl = Number(value);
+    return Number.isSafeInteger(amountMl) ? { type, amountMl } : undefined;
+  }
+  return { type, scheduleId: value };
 }
 
 /**
@@ -75,10 +140,20 @@ export function decodeAction(_raw: string): NotificationAction | undefined {
  * novo e o primeiro toque já conta nele), tira a refeição comida/adiada da lista.
  */
 export function applyNotificationAction(
-  _state: DayNotificationState,
-  _action: NotificationAction,
-  _nowUtc: IsoUtc,
+  state: DayNotificationState,
+  action: NotificationAction,
+  nowUtc: IsoUtc,
 ): DayNotificationState {
-  // SCAFFOLD: substituir em T-323
-  throw new Error('não implementado');
+  if (action.type === 'water' && !(Number.isInteger(action.amountMl) && action.amountMl > 0)) {
+    throw new Error('A quantidade de água deve ser um número inteiro de ml maior que zero.');
+  }
+  const today = utcToLocalDate(nowUtc, state.timeZoneId);
+  let next: DayNotificationState = { ...state, meals: [...state.meals], updatedAtUtc: nowUtc };
+  if (today !== state.localDate) {
+    // Virada do dia: nada do dia anterior vale no dia novo.
+    next = { ...next, localDate: today, waterTotalMl: 0, meals: [] };
+    delete next.pendingLine;
+  }
+  if (action.type === 'water') return { ...next, waterTotalMl: next.waterTotalMl + action.amountMl };
+  return { ...next, meals: next.meals.filter((m) => m.scheduleId !== action.scheduleId) };
 }

@@ -114,11 +114,16 @@ export class FoodCatalogRepository {
 
   /** Busca do domínio, com os usados recentemente (do mais novo ao mais velho) primeiro. */
   async search(query: string, limit?: number): Promise<CatalogFood[]> {
-    const [foods, recent] = await Promise.all([
-      this.catalog(),
-      this.db.foodPrefs.orderBy('lastUsedAtUtc').reverse().primaryKeys(),
-    ]);
+    const [foods, recent] = await Promise.all([this.catalog(), this.recentRefs()]);
     return searchFoods(foods, query, recent, limit);
+  }
+
+  /**
+   * Alimentos que já entraram numa refeição, do mais novo ao mais velho. Ajuste de
+   * peso sem uso não tem `lastUsedAtUtc` e fica fora do índice, logo fora da lista.
+   */
+  async recentRefs(): Promise<string[]> {
+    return this.db.foodPrefs.orderBy('lastUsedAtUtc').reverse().primaryKeys();
   }
 
   /** "O meu ovo tem 60 g": fica salvo para aquele alimento. */

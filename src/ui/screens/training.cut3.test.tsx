@@ -286,7 +286,7 @@ describe('H20: "Registrar série" e o descanso', () => {
     avancar(100);
     await registrar(SUPINO.nome);
     await waitFor(async () => {
-      const [primeira] = await db.setLogs.orderBy('setIndex').toArray();
+      const [primeira] = await db.setLogs.toCollection().sortBy('setIndex');
       expect(primeira).toMatchObject({ restPlannedSeconds: 90, restActualSeconds: 100, restAddedSeconds: 0 });
     });
   });
@@ -414,7 +414,7 @@ describe('H20: pausar, retomar, "+30 s" e reiniciar', () => {
     avancar(120);
     await registrar(SUPINO.nome);
     await waitFor(async () => {
-      const [primeira] = await db.setLogs.orderBy('setIndex').toArray();
+      const [primeira] = await db.setLogs.toCollection().sortBy('setIndex');
       expect(primeira).toMatchObject({ restPlannedSeconds: 90, restAddedSeconds: 30, restActualSeconds: 120 });
     });
   });

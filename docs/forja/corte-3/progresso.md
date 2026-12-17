@@ -21,10 +21,15 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 | T-311 Assistente (tela) | aprovada | 2 | limites 1–20 séries, 1–100 reps, 1–600 s |
 | T-315 Pesagem com condição | aprovada | 2 | teto do descanso; `dataNeeds` só com comparáveis |
 | T-319 Resumo do dia | aprovada | 2 | remédio respondido sai de "Faltam" |
+| T-306 Busca de alimentos e porção | GREEN | — | lista "Alimentos recentes" |
+| T-314 Execução na academia | GREEN | — | Reiniciar grava padrão da sessão |
+| T-323 Fila e conteúdo da notificação | GREEN | — | consolidação numa transação |
+| T-326 Evolução (domínio e dados) | GREEN | — | Epley e1rm-epley@1 ±10% |
 
 ## Testes alterados depois do RED (decisões do maestro)
 
 - **D3-1 (maestro, 17/12/2026):** `src/data/xp-migration.test.ts:97` passa de `db.verno === 2` para `3`. A asserção fixava a versão do schema, não um comportamento; o v3 só acrescenta tabelas. Alternativa (banco separado) perdia a atomicidade do backup e do "Já comi". Única mudança permitida nesse arquivo.
+- **Maestro, onda 4:** `src/ui/screens/training.cut3.test.tsx` linhas 289 e 417: `orderBy('setIndex')` (campo sem índice, lançava SchemaError com qualquer implementação) trocado por `toCollection().sortBy('setIndex')`. Mesma asserção.
 
 ## Para as próximas tarefas (sugestões da Sentinela, onda 1)
 

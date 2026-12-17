@@ -24,3 +24,22 @@
 
 /* Erro ao lado do campo. */
 .field__error { margin: 0; padding-left: 8px; font-weight: 600; color: var(--cor-texto); border-left: 4px solid #c62828; }
+
+/* Busca no catálogo TACO e porção (T-306). Alvos de toque de 48 px na lista. */
+.food-search { display: grid; gap: 8px; margin: 0 0 16px; }
+.food-search__caption { margin: 4px 0 0; font-weight: 600; }
+.food-search__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 24rem; overflow-y: auto; }
+.food-search__option { width: 100%; min-height: 48px; text-align: left; font-weight: 400; }
+.food-search__name { font-weight: 600; }
+.food-search__source { margin: 0; font-size: 0.875rem; }
+.food-search__not-found { justify-self: start; font-weight: 400; }
+
+.portion-picker { display: grid; gap: 8px; margin: 0 0 16px; padding: 14px 16px; border-radius: var(--raio); border: 1px solid var(--cor-borda); background: var(--cor-superficie); }
+.portion-picker__title { font-size: 1.125rem; margin: 0; }
+.portion-picker__group { margin: 0; font-size: 0.875rem; }
+.portion-picker__weight { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.portion-picker__weight .field { flex: 1 1 12rem; }
+.portion-picker__weight > p { flex-basis: 100%; margin: 0; }
+.portion-picker__grams { margin: 0; font-weight: 600; }
+
+.nutrition__subtitle { font-size: 1rem; margin: 8px 0 0; }

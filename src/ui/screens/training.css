@@ -40,6 +40,18 @@ fieldset.card { margin: 0; }
 .rest-timer__value { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .rest-timer__status { flex-basis: 100%; margin: 0; font-weight: 600; color: var(--cor-primaria); }
 .rest-timer__status:empty { display: none; }
+/* H20: controles do descanso com alvos de toque grandes (48 px). */
+.rest-timer__actions, .rest-timer__restart { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.rest-timer__actions .btn, .rest-timer__restart .btn { min-height: 48px; min-width: 6rem; }
+.rest-timer__restart .field { flex: 1 1 12rem; }
+.rest-timer__restart .field input { min-height: 48px; }
+.rest-timer__error { flex-basis: 100%; margin: 0; }
+.set-logger__tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 4px; }
+.set-logger--done { border-color: var(--cor-primaria); }
+.carryover { display: grid; gap: 12px; margin: 16px 0; }
+.carryover__title { margin: 0; }
+.carryover__form { display: grid; gap: 12px; }
+.carryover__form p { margin: 0; }
 
 .training-confirm__backdrop {
   position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;

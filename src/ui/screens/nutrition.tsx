@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
 import type { MealWithItems } from '../../data/repositories/nutrition-repo';
+import { portionToGramsMilli, type CatalogFood, type Portion } from '../../domain/food-catalog';
 import {
   MEAL_TYPES,
   ZERO_NUTRIENTS,
@@ -24,6 +25,8 @@ import {
   parseDecimalMilli,
   type NewFood,
 } from '../components/food-form';
+import { FoodSearch } from '../components/food-search';
+import { PortionPicker } from '../components/portion-picker';
 import type { ScreenProps } from '../tabs';
 import './health.css';
 import './nutrition.css';
@@ -151,13 +154,30 @@ function goalErrors(form: GoalsForm): Partial<Record<GoalField, string>> {
 
 // ---------- Tela ----------
 
-interface PendingItem {
-  key: string;
-  food: Food;
-  quantityMilli: number;
+/** Item ainda não gravado: alimento próprio (quantidade na unidade dele) ou do catálogo TACO (porção). */
+type PendingItem =
+  | { key: string; source: 'own'; food: Food; quantityMilli: number }
+  | { key: string; source: 'catalog'; food: CatalogFood; portion: Portion };
+
+function pendingName(item: PendingItem): string {
+  return item.food.name;
 }
 
-/** Alimentação (H10): catálogo próprio, refeições, modelos, totais do dia/semana e metas manuais. */
+function pendingQuantity(item: PendingItem): string {
+  if (item.source === 'own') return formatQuantity(item.quantityMilli, item.food.baseUnit);
+  const grams = `${formatMilli(portionToGramsMilli(item.food, item.portion))} g`;
+  const { portion } = item;
+  if (portion.kind === 'measure') {
+    const label = item.food.measures.find((m) => m.id === portion.measureId)?.label ?? portion.measureId;
+    return `${formatMilli(portion.countMilli)} ${label} (≈ ${grams})`;
+  }
+  return portion.kind === 'ml' ? `${formatMilli(portion.mlMilli)} ml (≈ ${grams})` : grams;
+}
+
+/**
+ * Alimentação (H10, H16): busca no catálogo TACO com a porção em unidade coerente,
+ * catálogo próprio (opção secundária), refeições, modelos, totais do dia/semana e metas manuais.
+ */
 export function NutritionScreen({ data }: ScreenProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -172,6 +192,12 @@ export function NutritionScreen({ data }: ScreenProps) {
   const [quantity, setQuantity] = useState('');
   const [pending, setPending] = useState<PendingItem[]>([]);
   const [mealErrors, setMealErrors] = useState<{ name?: string; quantity?: string; items?: string }>({});
+  // Catálogo TACO: alimento em escolha de porção, pesos ajustados nesta visita e
+  // a chave que remonta a busca (recentes atualizados) depois de registrar.
+  const [picking, setPicking] = useState<CatalogFood | null>(null);
+  const [savedGrams, setSavedGrams] = useState<Record<string, Record<string, number>>>({});
+  const [searchKey, setSearchKey] = useState(0);
+  const searchRef = useRef<HTMLDivElement>(null);
 
   // Editar itens do dia
   const [itemQuantities, setItemQuantities] = useState<Record<string, string>>({});
@@ -262,7 +288,7 @@ export function NutritionScreen({ data }: ScreenProps) {
       }));
       return;
     }
-    setPending((items) => [...items, { key: crypto.randomUUID(), food: selectedFood, quantityMilli: milli }]);
+    setPending((items) => [...items, { key: crypto.randomUUID(), source: 'own', food: selectedFood, quantityMilli: milli }]);
     setQuantity('');
     setMealErrors((e) => {
       const { quantity: _q, items: _i, ...rest } = e;
@@ -293,7 +319,10 @@ export function NutritionScreen({ data }: ScreenProps) {
         if (mealType === 'other') input.customName = mealName.trim();
         const meal = await data.nutrition.createMeal(input, new Date().toISOString());
         try {
-          for (const item of items) await data.nutrition.addItem(meal.id, item.food.id, item.quantityMilli);
+          for (const item of items) {
+            if (item.source === 'own') await data.nutrition.addItem(meal.id, item.food.id, item.quantityMilli);
+            else await data.foodCatalog.addCatalogItem(meal.id, item.food, item.portion, new Date().toISOString());
+          }
         } catch (error) {
           // Sem transação única para refeição + itens: desfaz para não deixar refeição pela metade.
           await data.nutrition.deleteMeal(meal.id);
@@ -306,7 +335,41 @@ export function NutritionScreen({ data }: ScreenProps) {
     if (ok) {
       setPending([]);
       setMealName('');
+      setSearchKey((k) => k + 1);
     }
+  }
+
+  // ----- Catálogo TACO -----
+  function focusSearch(): void {
+    // Depois de fechar a porção, o foco volta para a busca (que estava escondida).
+    requestAnimationFrame(() => searchRef.current?.querySelector<HTMLInputElement>('input')?.focus());
+  }
+
+  function addCatalogPortion(food: CatalogFood, portion: Portion): void {
+    setPending((items) => [...items, { key: crypto.randomUUID(), source: 'catalog', food, portion }]);
+    setMealErrors(({ items: _i, ...rest }) => rest);
+    setStatus(`${food.name} acrescentado à refeição.`);
+    setPicking(null);
+    focusSearch();
+  }
+
+  function cancelPortion(): void {
+    setPicking(null);
+    focusSearch();
+  }
+
+  function saveMeasureGrams(food: CatalogFood, measureId: string, grams: number): void {
+    setSavedGrams((all) => ({ ...all, [food.ref]: { ...all[food.ref], [measureId]: grams } }));
+    setActionError(null);
+    data.foodCatalog.saveMeasureGrams(food.ref, measureId, grams).catch(() => {
+      setActionError('Não foi possível salvar o peso da medida. Ele vale só para esta refeição.');
+    });
+  }
+
+  function openOwnFoodForm(): void {
+    const name = document.getElementById('alimento-nome');
+    name?.scrollIntoView?.({ block: 'center' });
+    name?.focus();
   }
 
   // ----- Itens do dia -----
@@ -627,8 +690,23 @@ export function NutritionScreen({ data }: ScreenProps) {
             </div>
           )}
 
+          <div ref={searchRef} hidden={picking !== null}>
+            <FoodSearch key={searchKey} data={data} onPick={setPicking} onNotFound={openOwnFoodForm} />
+          </div>
+          {picking && (
+            <PortionPicker
+              key={picking.ref}
+              food={picking}
+              {...(savedGrams[picking.ref] ? { gramsOverride: savedGrams[picking.ref] } : {})}
+              onConfirm={(portion) => addCatalogPortion(picking, portion)}
+              onSaveMeasureGrams={(measureId, grams) => saveMeasureGrams(picking, measureId, grams)}
+              onCancel={cancelPortion}
+            />
+          )}
+
+          <h3 class="nutrition__subtitle">Seus alimentos</h3>
           {foods.length === 0 ? (
-            <p class="muted">Cadastre um alimento abaixo para montar a refeição.</p>
+            <p class="muted">Os alimentos que você cadastrar em “Cadastrar alimento” aparecem aqui.</p>
           ) : (
             <div class="form__row">
               <div class="field">
@@ -682,9 +760,9 @@ export function NutritionScreen({ data }: ScreenProps) {
             <ul class="nutrition__pending" aria-label="Itens da refeição">
               {pending.map((item) => (
                 <li key={item.key}>
-                  <span>{`${item.food.name} · ${formatQuantity(item.quantityMilli, item.food.baseUnit)}`}</span>
+                  <span>{`${pendingName(item)} · ${pendingQuantity(item)}`}</span>
                   <button type="button" class="btn" onClick={() => setPending((list) => list.filter((p) => p.key !== item.key))}>
-                    Tirar<span class="visually-hidden">{` ${item.food.name} da lista`}</span>
+                    Tirar<span class="visually-hidden">{` ${pendingName(item)} da lista`}</span>
                   </button>
                 </li>
               ))}
