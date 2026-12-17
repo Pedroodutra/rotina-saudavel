@@ -20,7 +20,12 @@ export interface DaySummaryInput {
   date: LocalDate;
   water: { totalMl: number; goalMl?: number };
   meals: readonly EffectiveMeal[];
-  medications: { done: number; planned: number };
+  /**
+   * `done` = tomados; `answered` = ocorrências já respondidas (tomado, tomado
+   * atrasado ou não tomado). Ausente ⇒ igual a `done`. Só `done` entra no rótulo;
+   * "Faltam" conta só as ocorrências ainda sem resposta.
+   */
+  medications: { done: number; planned: number; answered?: number };
   training: { label: string; done: boolean } | null;
 }
 
@@ -59,7 +64,8 @@ export function buildDaySummary(input: DaySummaryInput): DaySummary {
     items.push({ target: 'water', label: `Água ${INT_FMT.format(totalMl)}/${ml(goalMl)}`, done: totalMl >= goalMl });
     if (totalMl < goalMl) pending.push(`${ml(goalMl - totalMl)} de água`);
   } else {
-    items.push({ target: 'water', label: `Água ${ml(totalMl)}`, done: false });
+    // Sem meta, o item é neutro: feito quando houve algum registro.
+    items.push({ target: 'water', label: `Água ${ml(totalMl)}`, done: totalMl > 0 });
   }
 
   // Refeição juntada a outra não conta: os itens dela foram para a outra.
@@ -75,10 +81,10 @@ export function buildDaySummary(input: DaySummaryInput): DaySummary {
     }
   }
 
-  const { done, planned } = input.medications;
+  const { done, planned, answered = done } = input.medications;
   if (planned > 0) {
     items.push({ target: 'medications', label: `Remédios ${done} de ${planned}`, done: done >= planned });
-    const left = planned - done;
+    const left = planned - Math.max(done, answered);
     if (left > 0) pending.push(left === 1 ? '1 remédio' : `${left} remédios`);
   }
 

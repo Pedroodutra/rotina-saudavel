@@ -407,12 +407,16 @@ export function dataNeeds(days: readonly CalibrationDay[], today: LocalDate, pro
   const window = inLastDays(clean, today, CALIBRATION_WINDOW_DAYS);
   const missingDays = MIN_VALID_DAYS - window.filter(isValid).length;
   if (missingDays > 0) needs.push({ kind: 'more_valid_days', remaining: missingDays });
-  // Conta todas as pesagens (como no corte 2), inclusive a de uma condição avulsa:
-  // aqui é só a orientação do que coletar, não a regressão.
-  const weighed = window.filter(hasWeight);
-  const missingWeighIns = MIN_WEIGH_INS - weighed.length;
-  if (missingWeighIns > 0) {
-    needs.push({ kind: 'more_weigh_ins', remaining: missingWeighIns });
+  // Conta só as pesagens comparáveis (as mesmas que `calibrate` usa). Uma
+  // condição com uma única pesagem ainda não conta, mas basta mais uma nela para
+  // as duas entrarem: o pedido é o mínimo de pesagens novas na mesma condição.
+  const all = window.filter(hasWeight);
+  const weighed = comparableWeighIns(all).flat();
+  const singletons = new Set(all.map(conditionKey)).size - new Set(weighed.map(conditionKey)).size;
+  const deficit = MIN_WEIGH_INS - weighed.length;
+  if (deficit > 0) {
+    const remaining = Math.max(Math.ceil(deficit / 2), deficit - singletons);
+    needs.push({ kind: 'more_weigh_ins', remaining });
   } else {
     const missingSpan = MIN_WEIGH_IN_SPAN_DAYS - weighInSpanDays(weighed);
     if (missingSpan > 0) needs.push({ kind: 'spread_weigh_ins', daysRemaining: missingSpan });

@@ -11,6 +11,32 @@ import type { ExerciseDefinition, PlanExercise, TrainingPlan } from './types';
 /** Ponto de partida exibido como "padrão, ajuste como quiser". */
 export const DEFAULT_PRESCRIPTION = { plannedSets: 3, repMin: 10, repMax: 10, restSeconds: 90 } as const;
 
+/** Limites da prescrição (inteiros, inclusive): evitam um plano absurdo por erro de digitação. */
+export const PRESCRIPTION_LIMITS = {
+  sets: { min: 1, max: 20 },
+  reps: { min: 1, max: 100 },
+  restSeconds: { min: 1, max: 600 },
+} as const;
+
+/** Ausente (campo opcional de `PlanExercise`) não tem limite a conferir. */
+function inRange(value: number | undefined, limits: { min: number; max: number }): boolean {
+  return value === undefined || (Number.isInteger(value) && value >= limits.min && value <= limits.max);
+}
+
+/** Mensagem do primeiro problema da prescrição de um exercício, ou `undefined` (campos ausentes passam). */
+export function prescriptionError(exercise: PlanExercise, name: string): string | undefined {
+  const { sets, reps, restSeconds } = PRESCRIPTION_LIMITS;
+  if (!inRange(exercise.plannedSets, sets)) return `Em ${name}, séries: de ${sets.min} a ${sets.max} (número inteiro).`;
+  if (!inRange(exercise.repMin, reps) || !inRange(exercise.repMax, reps)) {
+    return `Em ${name}, repetições: de ${reps.min} a ${reps.max} (número inteiro).`;
+  }
+  if (exercise.repMin !== undefined && exercise.repMax !== undefined && exercise.repMin > exercise.repMax) return `Em ${name}, as repetições mínimas não podem passar das máximas.`;
+  if (!inRange(exercise.restSeconds, restSeconds)) {
+    return `Em ${name}, descanso: de ${restSeconds.min} a ${restSeconds.max} s (número inteiro).`;
+  }
+  return undefined;
+}
+
 export const MIN_TIMES_PER_WEEK = 2;
 export const MAX_TIMES_PER_WEEK = 7;
 
@@ -68,7 +94,10 @@ function groupErrors(input: WizardInput): string[] {
 }
 
 function exerciseErrors(input: WizardInput): string[] {
-  return input.workouts.filter((w) => w.exercises.length === 0).map((w) => `Escolha pelo menos um exercício para o treino ${w.label}.`);
+  return input.workouts.flatMap((w) => {
+    if (w.exercises.length === 0) return [`Escolha pelo menos um exercício para o treino ${w.label}.`];
+    return w.exercises.flatMap((e) => prescriptionError(e, `${e.exerciseId} (treino ${w.label})`) ?? []);
+  });
 }
 
 const STEP_CHECKS: Readonly<Record<Exclude<WizardStep, 'all'>, (input: WizardInput) => string[]>> = {
@@ -80,7 +109,9 @@ const STEP_CHECKS: Readonly<Record<Exclude<WizardStep, 'all'>, (input: WizardInp
 
 /**
  * Passo 1: 2 a 7 vezes e exatamente essa quantidade de dias marcados.
- * Passos 3–4: cada treino com pelo menos um grupo e um exercício.
+ * Passos 3–4: cada treino com pelo menos um grupo e um exercício, e cada
+ * prescrição dentro de PRESCRIPTION_LIMITS (séries 1–20, repetições 1–100,
+ * descanso 1–600 s).
  */
 export function validateWizard(input: WizardInput, step: WizardStep): ValidationResult {
   const checks = step === 'all' ? Object.values(STEP_CHECKS) : [STEP_CHECKS[step]];

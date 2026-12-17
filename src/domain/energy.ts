@@ -416,6 +416,13 @@ function cappedMeasuredRest(set: SetForEnergy, plannedRest: number | undefined):
   return Math.min(actual, cap);
 }
 
+/** Descanso medido utilizável: real, planejado e acréscimos (quando presentes) finitos. */
+function hasFiniteMeasuredRest(set: SetForEnergy): boolean {
+  return [set.restActualSeconds, set.restPlannedSeconds, set.restAddedSeconds].every(
+    (v) => v === undefined || Number.isFinite(v),
+  );
+}
+
 /** Detalhamento do gasto de uma sessão de treino, por segmentos. */
 export interface TrainingSessionEnergy {
   workSeconds: number;
@@ -447,11 +454,14 @@ function setIntensity(set: SetForEnergy, bestE1rmGrams: number | undefined): Tra
 
 /**
  * Descanso entre a série anterior e a atual. Com o descanso medido gravado na anterior
- * (`restActualSeconds`), usa ele com o teto de `cappedMeasuredRest`; sem ele, o intervalo
+ * (`restActualSeconds`), usa ele com o teto de `cappedMeasuredRest`; sem ele (ou com
+ * algum dos campos do descanso medido não finito), o intervalo
  * entre os registros com o teto do descanso planejado da anterior (corte 2).
  */
 function restBetween(previous: SetForEnergy, current: SetForEnergy, currentWork: number, plannedRest: number | undefined): number {
-  if (previous.restActualSeconds !== undefined) return cappedMeasuredRest(previous, plannedRest);
+  if (previous.restActualSeconds !== undefined && hasFiniteMeasuredRest(previous)) {
+    return cappedMeasuredRest(previous, plannedRest);
+  }
   if (!previous.loggedAtUtc || !current.loggedAtUtc) return plannedRest ?? 0;
   const gapSeconds = (Date.parse(current.loggedAtUtc) - Date.parse(previous.loggedAtUtc)) / 1000;
   if (!Number.isFinite(gapSeconds)) return plannedRest ?? 0;

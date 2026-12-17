@@ -12,8 +12,10 @@ import {
   DEFAULT_PRESCRIPTION,
   MAX_TIMES_PER_WEEK,
   MIN_TIMES_PER_WEEK,
+  PRESCRIPTION_LIMITS,
   SPLIT_SIZES,
   buildPlanFromWizard,
+  prescriptionError,
   splitLabels,
   suggestExercises,
   validateWizard,
@@ -87,22 +89,26 @@ function draftOf(exerciseId: string): DraftExercise {
   };
 }
 
-function intOf(text: string, min: number): number | undefined {
-  const n = Number(text.trim());
-  return text.trim() !== '' && Number.isInteger(n) && n >= min ? n : undefined;
+/** Texto do campo → número (inteiro ou não, `NaN` se vazio); os limites são do domínio. */
+function numberOf(text: string): number {
+  return text.trim() === '' ? Number.NaN : Number(text.trim());
 }
 
-/** Campos do passo 4 → `PlanExercise`, ou a mensagem do primeiro problema. */
+/** Campos do passo 4 → `PlanExercise`, ou a mensagem do primeiro problema (limites de PRESCRIPTION_LIMITS). */
 function toPlanExercises(workout: DraftWorkout, nameOf: (id: string) => string): PlanExercise[] | string {
   const result: PlanExercise[] = [];
   for (const d of workout.exercises) {
-    const sets = intOf(d.sets, 1);
-    const reps = intOf(d.reps, 1);
-    const rest = intOf(d.rest, 0);
-    if (sets === undefined || reps === undefined || rest === undefined) {
-      return `Em ${nameOf(d.exerciseId)}, use números inteiros: séries e repetições a partir de 1, descanso a partir de 0.`;
-    }
-    result.push({ exerciseId: d.exerciseId, plannedSets: sets, repMin: reps, repMax: reps, restSeconds: rest });
+    const reps = numberOf(d.reps);
+    const exercise: PlanExercise = {
+      exerciseId: d.exerciseId,
+      plannedSets: numberOf(d.sets),
+      repMin: reps,
+      repMax: reps,
+      restSeconds: numberOf(d.rest),
+    };
+    const problem = prescriptionError(exercise, nameOf(d.exerciseId));
+    if (problem !== undefined) return problem;
+    result.push(exercise);
   }
   return result;
 }
@@ -463,18 +469,19 @@ export function TrainingWizard({ data, onCreated, onManual }: TrainingWizardProp
                   <div class="wizard__numbers">
                     {(
                       [
-                        ['sets', 'Séries'],
-                        ['reps', 'Repetições'],
-                        ['rest', 'Descanso (s)'],
+                        ['sets', 'Séries', PRESCRIPTION_LIMITS.sets],
+                        ['reps', 'Repetições', PRESCRIPTION_LIMITS.reps],
+                        ['rest', 'Descanso (s)', PRESCRIPTION_LIMITS.restSeconds],
                       ] as const
-                    ).map(([field, label]) => (
+                    ).map(([field, label, limits]) => (
                       <div key={field} class="field">
                         <label for={`${base}-${field}`}>{label}</label>
                         <input
                           id={`${base}-${field}`}
                           type="number"
                           inputMode="numeric"
-                          min={field === 'rest' ? 0 : 1}
+                          min={limits.min}
+                          max={limits.max}
                           step={1}
                           value={d[field]}
                           onInput={(e) => setField(index, d.exerciseId, field, e.currentTarget.value)}

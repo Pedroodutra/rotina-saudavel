@@ -108,7 +108,7 @@ export class DaySummaryRepository {
     return goalMl === undefined ? { totalMl } : { totalMl, goalMl };
   }
 
-  /** "Feito" = registro `taken` ou `taken_late` da ocorrência do dia. */
+  /** "Feito" = registro `taken` ou `taken_late` da ocorrência do dia; "respondido" = qualquer registro. */
   private async medications(date: LocalDate): Promise<DaySummaryInput['medications']> {
     const { db } = this;
     const plans = await db.medicationPlans.filter((p) => p.archivedAt === undefined).toArray();
@@ -119,7 +119,8 @@ export class DaySummaryRepository {
     if (keys.length === 0) return { done: 0, planned: 0 };
     const logs = await db.medicationLogs.where('occurrenceKey').anyOf(keys).toArray();
     const done = logs.filter((l) => l.status === 'taken' || l.status === 'taken_late').length;
-    return { done, planned: keys.length };
+    const answered = new Set(logs.map((l) => l.occurrenceKey)).size;
+    return { done, planned: keys.length, answered };
   }
 
   /** Sessão concluída hoje ⇒ esse treino, feito; senão a próxima da fila, se cair hoje. */
