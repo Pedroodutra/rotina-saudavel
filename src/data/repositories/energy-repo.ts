@@ -13,6 +13,7 @@ import {
 import {
   dailyBalance,
   ENERGY_CONSENT_VERSION,
+  isWeightCondition,
   estimateDay,
   profileAt,
   trainingSessionEnergy,
@@ -24,6 +25,7 @@ import {
   type SetForEnergy,
   type TrainingIntensity,
   type TrainingSessionEnergy,
+  type WeightCondition,
   type WeightLog,
 } from '../../domain/energy';
 import { CALIBRATION_WINDOW_DAYS, calibrate, type CalibrationDay, type CalibrationResult } from '../../domain/energy-calibration';
@@ -189,9 +191,18 @@ export class EnergyRepository {
     return this.consent.isActive('energy', ENERGY_CONSENT_VERSION);
   }
 
-  async addWeight(weightGrams: number, recordedAtUtc: IsoUtc, timeZoneId: TimeZoneId): Promise<WeightLog> {
+  /** `condition` (H24) fica em claro, ao lado da data; o peso é cifrado. */
+  async addWeight(
+    weightGrams: number,
+    recordedAtUtc: IsoUtc,
+    timeZoneId: TimeZoneId,
+    condition?: WeightCondition,
+  ): Promise<WeightLog> {
     if (!Number.isInteger(weightGrams) || weightGrams <= 0) {
       throw new Error('Peso inválido: informe um número inteiro de gramas maior que zero.');
+    }
+    if (condition !== undefined && !isWeightCondition(condition)) {
+      throw new Error('Condição da pesagem inválida (use em jejum, depois do treino ou outro horário).');
     }
     assertTimeZone(timeZoneId);
     await this.assertEnabled();
@@ -204,6 +215,7 @@ export class EnergyRepository {
       timeZoneId,
       createdAtUtc: new Date().toISOString(),
     };
+    if (condition !== undefined) log.condition = condition;
     const weightGramsEnc = await sealJson(this.cipher, weightGrams);
     const { weightGrams: _plain, ...rest } = log;
     const record: WeightLogRecord = { ...rest, weightGramsEnc };
@@ -274,7 +286,12 @@ export class EnergyRepository {
       const day: CalibrationDay = { date: d.localDate, complete: d.intakeComplete };
       if (d.intakeKcal !== undefined) day.intakeKcal = d.intakeKcal;
       if (d.estimate.ok) day.formulaKcal = (d.estimate.expenditure.min + d.estimate.expenditure.max) / 2;
-      if (d.weightKg !== undefined) day.weightKg = d.weightKg;
+      if (d.weightKg !== undefined) {
+        day.weightKg = d.weightKg;
+        // A pesagem do dia em `computeDay` é a vigente (a última); a condição é a dela.
+        const condition = weightAt(ctx.weights, d.localDate)?.condition;
+        if (condition !== undefined) day.weightCondition = condition;
+      }
       return day;
     });
     return calibrate(days, today, { profileComplete });
@@ -480,6 +497,9 @@ function toSetForEnergy(set: SetLog): SetForEnergy {
   if (set.loadGrams !== undefined) out.loadGrams = set.loadGrams;
   if (set.durationSeconds !== undefined) out.durationSeconds = set.durationSeconds;
   if (set.rir !== undefined) out.rir = set.rir;
+  if (set.restActualSeconds !== undefined) out.restActualSeconds = set.restActualSeconds;
+  if (set.restPlannedSeconds !== undefined) out.restPlannedSeconds = set.restPlannedSeconds;
+  if (set.restAddedSeconds !== undefined) out.restAddedSeconds = set.restAddedSeconds;
   return out;
 }
 

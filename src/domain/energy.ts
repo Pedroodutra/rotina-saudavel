@@ -75,13 +75,14 @@ export interface EnergyProfile {
 
 /** Corte 3 (H24): condição da pesagem. Só pesagens na mesma condição são comparadas. */
 export type WeightCondition = 'fasting' | 'post_workout' | 'other';
+export const WEIGHT_CONDITIONS: readonly WeightCondition[] = ['fasting', 'post_workout', 'other'];
 
 export interface WeightLog {
   id: string;
   weightGrams: number;
   /**
    * Corte 3 (H24). Ausente = pesagem antiga, sem condição informada (grupo próprio).
-   * SCAFFOLD: substituir em T-315 (`validateWeightLog` ainda rejeita o campo).
+   * Fica em claro, ao lado da data; o peso continua cifrado.
    */
   condition?: WeightCondition;
   recordedAtUtc: IsoUtc;
@@ -110,6 +111,7 @@ const ENERGY_PROFILE_FIELDS: ReadonlySet<string> = new Set([
 const WEIGHT_LOG_FIELDS: ReadonlySet<string> = new Set([
   'id',
   'weightGrams',
+  'condition',
   'recordedAtUtc',
   'localDate',
   'timeZoneId',
@@ -191,7 +193,14 @@ export function validateWeightLog(log: WeightLog): ValidationResult {
   if (typeof w.localDate !== 'string' || !isLocalDate(w.localDate)) errors.push('Data local do peso inválida.');
   if (typeof w.timeZoneId !== 'string' || !isTimeZone(w.timeZoneId)) errors.push('Fuso do peso inválido.');
   if (!isIsoInstant(w.createdAtUtc)) errors.push('Data de criação do peso inválida.');
+  if (w.condition !== undefined && !isWeightCondition(w.condition)) {
+    errors.push('Condição da pesagem inválida (use em jejum, depois do treino ou outro horário).');
+  }
   return errors.length === 0 ? { ok: true } : { ok: false, errors };
+}
+
+export function isWeightCondition(value: unknown): value is WeightCondition {
+  return typeof value === 'string' && (WEIGHT_CONDITIONS as readonly string[]).includes(value);
 }
 
 /** Treino CONCLUÍDO e confirmado (pulado/descartado nunca chega aqui). */
@@ -385,6 +394,26 @@ export interface SetForEnergy {
   loggedAtUtc: string;
   /** Descanso medido depois desta série (corte 3, `finishRest`). Tem prioridade sobre o intervalo. */
   restActualSeconds?: number;
+  /** Descanso planejado desta série (padrão da sessão), sem os acréscimos. */
+  restPlannedSeconds?: number;
+  /** Acréscimos ("+30 s") ao descanso desta série. */
+  restAddedSeconds?: number;
+}
+
+/** Piso do teto do descanso medido: um descanso planejado curto ainda admite até 5 min. */
+export const MEASURED_REST_CAP_FLOOR_SECONDS = 300;
+
+/**
+ * Teto do descanso medido (cronômetro esquecido não infla o gasto):
+ * min(real, max(2 × (planejado + acréscimos), 300 s)). O planejado é o da série;
+ * sem ele, o do exercício; sem nenhum, vale só o piso.
+ */
+function cappedMeasuredRest(set: SetForEnergy, plannedRest: number | undefined): number {
+  const actual = Math.max(0, set.restActualSeconds ?? 0);
+  const planned = set.restPlannedSeconds ?? plannedRest;
+  if (planned === undefined) return Math.min(actual, MEASURED_REST_CAP_FLOOR_SECONDS);
+  const cap = Math.max(2 * (planned + Math.max(0, set.restAddedSeconds ?? 0)), MEASURED_REST_CAP_FLOOR_SECONDS);
+  return Math.min(actual, cap);
 }
 
 /** Detalhamento do gasto de uma sessão de treino, por segmentos. */
@@ -418,11 +447,11 @@ function setIntensity(set: SetForEnergy, bestE1rmGrams: number | undefined): Tra
 
 /**
  * Descanso entre a série anterior e a atual. Com o descanso medido gravado na anterior
- * (`restActualSeconds`), usa ele sem teto; sem ele, o intervalo entre os registros com o
- * teto do descanso planejado da anterior (corte 2).
+ * (`restActualSeconds`), usa ele com o teto de `cappedMeasuredRest`; sem ele, o intervalo
+ * entre os registros com o teto do descanso planejado da anterior (corte 2).
  */
 function restBetween(previous: SetForEnergy, current: SetForEnergy, currentWork: number, plannedRest: number | undefined): number {
-  if (previous.restActualSeconds !== undefined) return Math.max(0, previous.restActualSeconds);
+  if (previous.restActualSeconds !== undefined) return cappedMeasuredRest(previous, plannedRest);
   if (!previous.loggedAtUtc || !current.loggedAtUtc) return plannedRest ?? 0;
   const gapSeconds = (Date.parse(current.loggedAtUtc) - Date.parse(previous.loggedAtUtc)) / 1000;
   if (!Number.isFinite(gapSeconds)) return plannedRest ?? 0;
@@ -434,7 +463,8 @@ function restBetween(previous: SetForEnergy, current: SetForEnergy, currentWork:
 /**
  * Gasto de uma sessão por segmentos de trabalho e descanso (D-E1).
  * `plannedRestSeconds` por exercício limita o descanso estimado pelo intervalo a 2× o
- * planejado; o descanso medido (`restActualSeconds`) entra como está.
+ * planejado; o descanso medido (`restActualSeconds`) entra até o teto
+ * min(real, max(2 × (planejado + acréscimos), 300 s)).
  */
 export function trainingSessionEnergy(input: {
   sets: readonly SetForEnergy[];

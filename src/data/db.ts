@@ -151,7 +151,9 @@ export interface NutritionDayRecord {
  */
 export interface FoodPrefRecord {
   foodRef: string;
-  lastUsedAtUtc: IsoUtc;
+  /** Último uso numa refeição; ausente = só o peso da medida foi ajustado (não conta como recente). */
+  lastUsedAtUtc?: IsoUtc;
+  /** Quantas vezes entrou numa refeição (0 = só ajustado). */
   useCount: number;
   /** Última medida escolhida (vira a padrão da próxima vez). */
   lastMeasureId?: string;

@@ -49,3 +49,34 @@ fieldset.card { margin: 0; }
   width: 100%; max-width: 28rem; padding: 20px; border-radius: var(--raio);
   background: var(--cor-fundo); border: 1px solid var(--cor-borda);
 }
+
+/* Assistente de treino e seletor de exercícios (T-311). Alvos de toque de pelo menos 44 px. */
+.wizard { display: grid; gap: 12px; margin: 16px 0; }
+.wizard__progress { margin: 0; }
+.wizard__title { margin: 0; }
+.wizard__title:focus, .training__next h2:focus { outline: none; }
+.wizard__title:focus-visible, .training__next h2:focus-visible { outline: 2px solid var(--cor-primaria); outline-offset: 4px; }
+.wizard__form { display: grid; gap: 16px; }
+.wizard__options { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.wizard__options legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+.wizard__options--grid { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+.wizard__options--grid legend, .wizard__options--grid .field__hint { grid-column: 1 / -1; }
+.wizard__option, .picker__item {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px;
+  border: 1px solid var(--cor-borda); border-radius: var(--raio); background: var(--cor-fundo);
+  font-weight: 400; cursor: pointer;
+}
+.wizard__option input, .picker__item input { width: 22px; height: 22px; min-height: 0; flex: none; }
+.wizard__shortcuts, .wizard__suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wizard__shortcuts .btn[aria-pressed='true'] { background: var(--cor-primaria-suave); border-color: var(--cor-primaria); }
+.wizard__suggest p { margin: 0; }
+.wizard__chosen, .wizard__exercise { display: grid; gap: 8px; }
+.wizard__exercise legend { font-weight: 700; padding: 0 4px; }
+.wizard__numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.wizard__summary ul { margin: 0; padding-left: 1.25rem; }
+
+.picker { display: grid; gap: 12px; }
+.picker__filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 8px; }
+.picker__group { display: grid; gap: 8px; }
+.picker__group-title { margin: 8px 0 0; }
+.picker__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

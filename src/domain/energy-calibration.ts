@@ -11,7 +11,7 @@
  */
 import type { LocalDate } from './types';
 import { localDateToDayNumber } from './time';
-import type { KcalRange } from './energy';
+import type { KcalRange, WeightCondition } from './energy';
 
 export const CALIBRATION_WINDOW_DAYS = 28;
 export const MIN_VALID_DAYS = 14;
@@ -40,6 +40,12 @@ export interface CalibrationDay {
   formulaKcal?: number;
   /** Peso registrado nesse dia (kg), se houver. */
   weightKg?: number;
+  /**
+   * Condição dessa pesagem (H24). Só pesagens na mesma condição são comparadas:
+   * cada condição tem o seu intercepto, e a inclinação é comum. Ausente = sem
+   * condição (pesagens antigas formam um grupo só).
+   */
+  weightCondition?: WeightCondition;
 }
 
 export type DataNeed =
@@ -73,7 +79,7 @@ export interface CalibratedResult extends CalibrationBase {
   w: number;
   /** Fator limitado a K_BOUNDS. */
   k: number;
-  /** Tendência do peso (regressão sobre as pesagens brutas), kg/dia. */
+  /** Tendência do peso (regressão sobre as pesagens brutas, um intercepto por condição), kg/dia. */
   weightSlopeKgPerDay: number;
   /**
    * Gasto observado. A faixa combina a incerteza de ρ (RHO_KCAL_PER_KG) com o
@@ -121,6 +127,42 @@ function linearFit(points: readonly { x: number; y: number }[]): LinearFit {
   return { slope, slopeStandardError: Math.sqrt(ssr / (points.length - 2) / den) };
 }
 
+interface Point {
+  x: number;
+  y: number;
+}
+
+/**
+ * Mínimos quadrados com um intercepto por grupo e inclinação comum: cada grupo é
+ * centrado na própria média. Com um grupo só, faz exatamente as mesmas contas de
+ * `linearFit` (mesmo resultado, bit a bit). Graus de liberdade: n − grupos − 1.
+ */
+function groupedLinearFit(groups: readonly (readonly Point[])[]): LinearFit {
+  if (groups.length === 1) return linearFit(groups[0] ?? []);
+  const centered = groups.map((g) => ({ points: g, mx: mean(g.map((p) => p.x)), my: mean(g.map((p) => p.y)) }));
+  let num = 0;
+  let den = 0;
+  for (const { points, mx, my } of centered) {
+    for (const { x, y } of points) {
+      num += (x - mx) * (y - my);
+      den += (x - mx) ** 2;
+    }
+  }
+  if (den === 0) return { slope: 0, slopeStandardError: 0 };
+  const slope = num / den;
+  const df = groupedDegreesOfFreedom(groups);
+  if (df < 1) return { slope, slopeStandardError: 0 };
+  let ssr = 0;
+  for (const { points, mx, my } of centered) {
+    for (const { x, y } of points) ssr += (y - (my + slope * (x - mx))) ** 2;
+  }
+  return { slope, slopeStandardError: Math.sqrt(ssr / df / den) };
+}
+
+function groupedDegreesOfFreedom(groups: readonly (readonly Point[])[]): number {
+  return groups.reduce((n, g) => n + g.length, 0) - groups.length - 1;
+}
+
 /** Inclinação por mínimos quadrados de y sobre x (x em dias). Menos de 2 x distintos → 0. */
 export function linearSlope(points: readonly { x: number; y: number }[]): number {
   return linearFit(points).slope;
@@ -166,12 +208,17 @@ const MAX_LAG1_AUTOCORRELATION = 0.9;
  * ordem de data). Só com n ≥ 6; ρ₁ limitado a [0; 0,9] (ρ₁ negativo nunca estreita
  * a faixa). Os graus de liberdade do t continuam n − 2.
  */
-function autocorrelationInflation(points: readonly { x: number; y: number }[], slope: number): number {
-  if (points.length < MIN_POINTS_FOR_AUTOCORRELATION) return 1;
-  const ordered = [...points].sort((a, b) => a.x - b.x);
-  const mx = mean(ordered.map((p) => p.x));
-  const my = mean(ordered.map((p) => p.y));
-  const residuals = ordered.map((p) => p.y - (my + slope * (p.x - mx)));
+function autocorrelationInflation(groups: readonly (readonly Point[])[], slope: number): number {
+  const total = groups.reduce((n, g) => n + g.length, 0);
+  if (total < MIN_POINTS_FOR_AUTOCORRELATION) return 1;
+  // Resíduo de cada pesagem em relação à reta do seu grupo; depois, em ordem de data.
+  const withResidual = groups.flatMap((g) => {
+    const ordered = [...g].sort((a, b) => a.x - b.x);
+    const mx = mean(ordered.map((p) => p.x));
+    const my = mean(ordered.map((p) => p.y));
+    return ordered.map((p) => ({ x: p.x, e: p.y - (my + slope * (p.x - mx)) }));
+  });
+  const residuals = (groups.length === 1 ? withResidual : withResidual.sort((a, b) => a.x - b.x)).map((r) => r.e);
   let num = 0;
   let den = 0;
   residuals.forEach((e, i) => {
@@ -202,7 +249,10 @@ function normalize(days: readonly CalibrationDay[]): CalibrationDay[] {
   for (const d of days) {
     const clean: CalibrationDay = { date: d.date, complete: d.complete };
     if (d.intakeKcal !== undefined && Number.isFinite(d.intakeKcal)) clean.intakeKcal = d.intakeKcal;
-    if (d.weightKg !== undefined && Number.isFinite(d.weightKg)) clean.weightKg = d.weightKg;
+    if (d.weightKg !== undefined && Number.isFinite(d.weightKg)) {
+      clean.weightKg = d.weightKg;
+      if (d.weightCondition !== undefined) clean.weightCondition = d.weightCondition;
+    }
     if (d.formulaKcal !== undefined && Number.isFinite(d.formulaKcal) && d.formulaKcal > 0) {
       clean.formulaKcal = d.formulaKcal;
     }
@@ -228,6 +278,27 @@ function isValid(d: CalibrationDay): d is CalibrationDay & { intakeKcal: number 
 
 function hasWeight(d: CalibrationDay): d is CalibrationDay & { weightKg: number } {
   return d.weightKg !== undefined;
+}
+
+/** Grupo de comparação da pesagem: a condição, ou "sem condição". */
+function conditionKey(d: CalibrationDay): string {
+  return d.weightCondition ?? '';
+}
+
+/**
+ * Pesagens que entram na regressão, por condição (na ordem em que aparecem).
+ * Uma condição com uma única pesagem não entra: sem outra para comparar, só
+ * mediria o próprio intercepto.
+ */
+function comparableWeighIns(weighed: readonly (CalibrationDay & { weightKg: number })[]): Array<Array<CalibrationDay & { weightKg: number }>> {
+  const groups = new Map<string, Array<CalibrationDay & { weightKg: number }>>();
+  for (const d of weighed) {
+    const key = conditionKey(d);
+    const group = groups.get(key);
+    if (group) group.push(d);
+    else groups.set(key, [d]);
+  }
+  return [...groups.values()].filter((g) => g.length >= 2);
 }
 
 function formulaOf(d: CalibrationDay): number[] {
@@ -262,7 +333,8 @@ export function calibrate(
 ): CalibrationResult {
   const window = inLastDays(normalize(days), today, CALIBRATION_WINDOW_DAYS);
   const valid = window.filter(isValid);
-  const weighed = window.filter(hasWeight);
+  const weighedGroups = comparableWeighIns(window.filter(hasWeight));
+  const weighed = weighedGroups.flat();
   const windowFormulas = window.flatMap(formulaOf);
   const validFormulas = valid.flatMap(formulaOf);
   const formulas = validFormulas.length > 0 ? validFormulas : windowFormulas;
@@ -282,9 +354,9 @@ export function calibrate(
     return { ...base, status: 'insufficient_data', w: 0, k: 1, multiplier: 1 };
   }
 
-  const points = weighed.map((d) => ({ x: localDateToDayNumber(d.date), y: d.weightKg }));
-  const { slope, slopeStandardError: se } = linearFit(points);
-  const slopeMargin = studentT95(points.length - 2) * se * autocorrelationInflation(points, slope);
+  const groups = weighedGroups.map((g) => g.map((d) => ({ x: localDateToDayNumber(d.date), y: d.weightKg })));
+  const { slope, slopeStandardError: se } = groupedLinearFit(groups);
+  const slopeMargin = studentT95(groupedDegreesOfFreedom(groups)) * se * autocorrelationInflation(groups, slope);
   const intake = mean(valid.map((d) => d.intakeKcal));
   const observedAt = (s: number, rho: number) => intake - s * rho;
   // O observado é bilinear em (inclinação, ρ): os extremos estão nos cantos.
@@ -335,6 +407,8 @@ export function dataNeeds(days: readonly CalibrationDay[], today: LocalDate, pro
   const window = inLastDays(clean, today, CALIBRATION_WINDOW_DAYS);
   const missingDays = MIN_VALID_DAYS - window.filter(isValid).length;
   if (missingDays > 0) needs.push({ kind: 'more_valid_days', remaining: missingDays });
+  // Conta todas as pesagens (como no corte 2), inclusive a de uma condição avulsa:
+  // aqui é só a orientação do que coletar, não a regressão.
   const weighed = window.filter(hasWeight);
   const missingWeighIns = MIN_WEIGH_INS - weighed.length;
   if (missingWeighIns > 0) {

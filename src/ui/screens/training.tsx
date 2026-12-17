@@ -16,6 +16,7 @@ import { PlanBuilder } from '../components/plan-builder';
 import { RestTimer } from '../components/rest-timer';
 import { SetLogger, type SetEntry } from '../components/set-logger';
 import { TrainingConfirm } from '../components/training-confirm';
+import { TrainingWizard } from '../components/training-wizard';
 import type { ScreenProps } from '../tabs';
 import './training.css';
 
@@ -162,6 +163,8 @@ export function TrainingScreen({ data }: ScreenProps) {
   /** Trava síncrona contra duplo toque (o estado `busy` só vale no próximo render). */
   const lock = useRef(false);
   const mounted = useRef(true);
+  /** Depois do assistente, o foco vai para a próxima sessão (o botão tocado sai da tela). */
+  const nextTitleRef = useRef<HTMLHeadingElement>(null);
 
   async function reload(): Promise<void> {
     const next = await loadTraining(data);
@@ -256,6 +259,15 @@ export function TrainingScreen({ data }: ScreenProps) {
     if (await act(() => data.training.savePlan(newPlan))) setBuilding(false);
   }
 
+  async function onWizardCreated(): Promise<void> {
+    try {
+      await reload();
+      nextTitleRef.current?.focus();
+    } catch {
+      if (mounted.current) setError('O treino foi criado, mas não foi possível atualizar a tela. Abra a aba de novo.');
+    }
+  }
+
   async function saveExercise(exercise: ExerciseDefinition): Promise<void> {
     if (await act(() => data.training.saveExercise(exercise))) setCreatingExercise(false);
   }
@@ -271,8 +283,14 @@ export function TrainingScreen({ data }: ScreenProps) {
         </p>
       )}
 
+      {!plan && !building && (
+        <TrainingWizard data={data} onCreated={() => void onWizardCreated()} onManual={() => setBuilding(true)} />
+      )}
+
       <section aria-labelledby="proxima-titulo" class="card card--training training__next">
-        <h2 id="proxima-titulo">Próxima sessão</h2>
+        <h2 id="proxima-titulo" tabIndex={-1} ref={nextTitleRef}>
+          Próxima sessão
+        </h2>
         {occurrence ? (
           <>
             <div class="card__head">

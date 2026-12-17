@@ -1,3 +1,4 @@
+import { localDateToDayNumber } from './time';
 import type { LocalDate } from './types';
 
 /**
@@ -11,7 +12,22 @@ export interface Streak {
 }
 
 /** `current` conta até hoje, ou até ontem se hoje ainda não tem registro. */
-export function streakOf(_registeredDates: readonly LocalDate[], _today: LocalDate): Streak {
-  // SCAFFOLD: substituir em T-319
-  throw new Error('não implementado');
+export function streakOf(registeredDates: readonly LocalDate[], today: LocalDate): Streak {
+  const todayNumber = localDateToDayNumber(today);
+  const days = [...new Set(registeredDates.map(localDateToDayNumber))]
+    .filter((d) => d <= todayNumber)
+    .sort((a, b) => a - b);
+
+  let best = 0;
+  let run = 0;
+  let previous: number | undefined;
+  for (const day of days) {
+    run = previous !== undefined && day === previous + 1 ? run + 1 : 1;
+    best = Math.max(best, run);
+    previous = day;
+  }
+
+  // A sequência que termina no último dia registrado vale se ele é hoje ou ontem.
+  const current = previous !== undefined && previous >= todayNumber - 1 ? run : 0;
+  return { current, best };
 }

@@ -154,7 +154,8 @@ export function portionNutrients(food: CatalogFood, portion: Portion): Nutrients
 
 /**
  * Snapshot da medida para o item (ausente quando a porção é g/ml digitados).
- * `approximate` = o peso usado é o médio curado; um peso ajustado pela pessoa não é.
+ * `approximate` é sempre true: toda medida caseira é aproximada, inclusive com o
+ * peso ajustado pela pessoa ("o meu ovo tem 60 g" continua sendo uma média).
  */
 export function portionSnapshotOf(food: CatalogFood, portion: Portion): PortionSnapshot | undefined {
   if (portion.kind !== 'measure') return undefined;
@@ -164,6 +165,6 @@ export function portionSnapshotOf(food: CatalogFood, portion: Portion): PortionS
     measureLabel: measure?.label ?? portion.measureId,
     countMilli: portion.countMilli,
     gramsPerMeasure: portion.gramsPerMeasure,
-    approximate: measure !== undefined && measure.grams === portion.gramsPerMeasure,
+    approximate: true,
   };
 }
