@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
 import type { DayNotificationPrefs } from '../../data/db';
 import { DEFAULT_NOTIFICATION_AMOUNTS_ML } from '../../domain/day-notification';
@@ -268,7 +268,7 @@ function NotificationBar({ data }: ScreenProps) {
 }
 
 /** Água (H3): janela de lembretes, registro rápido, total do dia e meta pessoal opcional. */
-export function WaterScreen({ data }: ScreenProps) {
+export function WaterScreen({ data, refreshKey }: ScreenProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [form, setForm] = useState<Form>(DEFAULT_FORM);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -284,21 +284,25 @@ export function WaterScreen({ data }: ScreenProps) {
     if (withForm && next.form) setForm(next.form);
   }, [data]);
 
+  // O formulário vem só da primeira leitura: leituras seguintes (`refreshKey`) trazem
+  // o total e a configuração salva sem apagar o que a pessoa estiver digitando.
+  const formLoaded = useRef(false);
   useEffect(() => {
     let active = true;
     loadWater(data)
       .then((next) => {
         if (!active) return;
         setLoaded(next.loaded);
-        if (next.form) setForm(next.form);
+        if (!formLoaded.current && next.form) setForm(next.form);
+        formLoaded.current = true;
       })
       .catch(() => {
-        if (active) setLoadError('Não foi possível carregar a água. Tente abrir a aba de novo.');
+        if (active && !formLoaded.current) setLoadError('Não foi possível carregar a água. Tente abrir a aba de novo.');
       });
     return () => {
       active = false;
     };
-  }, [data]);
+  }, [data, refreshKey]);
 
   if (!loaded) {
     return (

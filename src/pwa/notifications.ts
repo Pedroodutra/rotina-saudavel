@@ -1,4 +1,4 @@
-import { buildDayNotification, DAY_NOTIFICATION_TAG, type DayNotificationState } from '../domain/day-notification';
+import { buildDayNotification, DAY_NOTIFICATION_TAG, type DayNotificationData } from '../domain/day-notification';
 
 /**
  * Lado da página da notificação do dia (H21/H22). Nada de rede: é uma
@@ -61,7 +61,7 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 }
 
 /** Mostra ou substitui (mesma `tag`) a notificação do dia. Sem permissão ⇒ não faz nada. */
-export async function showDayNotification(state: DayNotificationState, nowUtc: string): Promise<void> {
+export async function showDayNotification(state: DayNotificationData, nowUtc: string): Promise<void> {
   if (!hasNotificationApi() || Notification.permission !== 'granted') return;
   const reg = await registration();
   if (!reg) return;

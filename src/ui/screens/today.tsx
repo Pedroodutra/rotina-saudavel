@@ -215,6 +215,7 @@ export function TodayScreen({
   onOpenSummary,
   onOpenWizard,
   onCompleteMeasures,
+  refreshKey,
 }: TodayScreenProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -239,7 +240,7 @@ export function TodayScreen({
     return () => {
       active = false;
     };
-  }, [data, wantsCard, wantsShortcut]);
+  }, [data, wantsCard, wantsShortcut, refreshKey]);
 
   async function act(key: string, action: () => Promise<unknown>): Promise<void> {
     setBusyKey(key);
@@ -273,7 +274,7 @@ export function TodayScreen({
   if (!loaded) {
     return (
       <section aria-labelledby="hoje-titulo">
-        <h1 id="hoje-titulo">Hoje</h1>
+        <h1 id="hoje-titulo" tabIndex={-1}>Hoje</h1>
         {error ? <p role="alert">{error}</p> : <p class="muted">Carregando…</p>}
       </section>
     );
@@ -378,10 +379,10 @@ export function TodayScreen({
 
   return (
     <section aria-labelledby="hoje-titulo">
-      <h1 id="hoje-titulo">Hoje</h1>
+      <h1 id="hoje-titulo" tabIndex={-1}>Hoje</h1>
       <p class="muted today__date">{formatDate(date)}</p>
 
-      {onOpenSummary && <DaySummaryPanel data={data} onOpen={onOpenSummary} />}
+      {onOpenSummary && <DaySummaryPanel data={data} onOpen={onOpenSummary} refreshKey={refreshKey} />}
 
       {onCompleteMeasures && prompts.measuresCard && (
         <section class="card today__measures" aria-labelledby="hoje-medidas-titulo">

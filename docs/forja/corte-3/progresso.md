@@ -1,5 +1,7 @@
 # Progresso — corte 3 (branch `forja/corte-3`)
 
+Estado em 17/12/2026: todas as 30 tarefas aprovadas, revisão final corrigida (água da notificação aparece nas telas abertas), CI local verde (3.213 testes, 3 e2e, 143,3 KB gzip). PR aberto.
+
 Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md` (30 tarefas, andaime em be9b3e1).
 
 | Tarefa | Status | Voltas de revisão | Notas |
@@ -32,8 +34,8 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 | T-321 Painel Hoje e refeição no treino | aprovada | 2 | janela ±60 min recalculada a cada minuto |
 | T-325 Água na barra de notificações | aprovada | 2 | "Tirar da barra" desliga |
 | T-328 Ajustes do corte 3 | aprovada | 2 | privacidade refaz a notificação na hora |
-| T-329 Casca e Hoje | GREEN | — | "pendente com Balanço ligado" = concluído |
-| T-330 e2e offline do corte 3, bundle, README | pronta | — | 3 e2e; notificação testada de verdade; 143,1 KB gzip |
+| T-329 Casca e Hoje | aprovada | 2 | "pendente com Balanço ligado" = concluído |
+| T-330 e2e offline do corte 3, bundle, README | aprovada | 2 | 3 e2e; notificação testada de verdade; 143,1 KB gzip |
 
 ## Testes alterados depois do RED (decisões do maestro)
 

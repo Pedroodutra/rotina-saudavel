@@ -5,7 +5,7 @@ import {
   buildDayNotification,
   DAY_NOTIFICATION_TAG,
   decodeAction,
-  type DayNotificationState,
+  type DayNotificationData,
   type NotificationAction,
 } from '../domain/day-notification';
 import { OPEN_TARGET_PARAM, type OpenTarget, type SwToPageMessage } from './notifications';
@@ -37,9 +37,9 @@ function eventQueue(): EventQueueDB {
   return queue;
 }
 
-function isDayState(data: unknown): data is DayNotificationState {
+function isDayState(data: unknown): data is DayNotificationData {
   if (typeof data !== 'object' || data === null) return false;
-  const s = data as Partial<DayNotificationState>;
+  const s = data as Partial<DayNotificationData>;
   return s.version === 1 && typeof s.timeZoneId === 'string' && typeof s.localDate === 'string' && Array.isArray(s.meals);
 }
 
@@ -55,7 +55,7 @@ async function windowClients(scope: SwScope): Promise<readonly WindowClient[]> {
   return all.filter((c): c is WindowClient => c.type === 'window');
 }
 
-async function handleAction(scope: SwScope, state: DayNotificationState, action: NotificationAction): Promise<void> {
+async function handleAction(scope: SwScope, state: DayNotificationData, action: NotificationAction): Promise<void> {
   const nowUtc = new Date().toISOString();
   // A fila primeiro: se mostrar a notificação falhar, o toque não se perde.
   await enqueueEvent(eventQueue(), toQueuedEvent(action, nowUtc, state.timeZoneId));

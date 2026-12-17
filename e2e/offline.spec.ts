@@ -52,11 +52,23 @@ test('H1: depois de aberto uma vez, o app funciona inteiro em modo avião', asyn
   await page.getByRole('button', { name: 'Tenho 18 anos ou mais' }).click();
 
   // 3b) Cadastro inicial do corte 3 (H17): pula as medidas e não liga o Balanço.
+  // Cada volta espera o passo aparecer ("Pular" ou "Agora não") e, depois de pular,
+  // espera o título h2 do passo mudar antes de seguir (sem `isVisible()` instantâneo).
   const main = page.getByRole('main');
-  for (let i = 0; i < 10 && !(await main.getByRole('button', { name: /agora não/i }).isVisible()); i++) {
-    await main.getByRole('button', { name: 'Pular' }).click();
+  const agoraNao = main.getByRole('button', { name: /agora não/i });
+  const pular = main.getByRole('button', { name: 'Pular' });
+  const tituloDoPasso = main.getByRole('heading', { level: 2 }).first();
+  for (let i = 0; i < 10; i++) {
+    await expect(pular.or(agoraNao).first()).toBeVisible();
+    if (await agoraNao.isVisible()) break;
+    const titulo = await tituloDoPasso.textContent();
+    await pular.click();
+    await expect(async () => {
+      expect((await agoraNao.isVisible()) || (await tituloDoPasso.textContent()) !== titulo).toBe(true);
+    }).toPass();
   }
-  await main.getByRole('button', { name: /agora não/i }).click();
+  await expect(agoraNao).toBeVisible();
+  await agoraNao.click();
 
   // 4) Todas as abas abrem sem erro.
   const nav = page.getByRole('navigation', { name: 'Seções' });

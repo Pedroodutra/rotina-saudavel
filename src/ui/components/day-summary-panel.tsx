@@ -58,7 +58,7 @@ function ItemList({ label, items, onOpen }: { label: string; items: DaySummaryIt
 }
 
 /** Painel "Hoje" (H23): pendente e feito, e o contador de dias seguidos se ligado. */
-export function DaySummaryPanel({ data, onOpen }: DaySummaryPanelProps) {
+export function DaySummaryPanel({ data, onOpen, refreshKey }: DaySummaryPanelProps) {
   const titleId = useId();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +76,7 @@ export function DaySummaryPanel({ data, onOpen }: DaySummaryPanelProps) {
     return () => {
       active = false;
     };
-  }, [data]);
+  }, [data, refreshKey]);
 
   const pending = loaded?.items.filter((i) => !i.done) ?? [];
   const done = loaded?.items.filter((i) => i.done) ?? [];

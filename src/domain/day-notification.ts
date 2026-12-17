@@ -43,13 +43,36 @@ export interface DayNotificationState {
   updatedAtUtc: IsoUtc;
 }
 
+/**
+ * O que vai em `notification.data` com "esconder detalhes" ligado: só o que o SW
+ * precisa para agir (fuso, dia, ml dos botões, ids e horários UTC das refeições).
+ * Sem total de água, meta, linha "Faltam" nem rótulos das refeições.
+ */
+export interface PrivateNotificationMeal {
+  scheduleId: string;
+  dueAtUtc: IsoUtc;
+}
+
+export interface PrivateDayNotificationState {
+  version: 1;
+  localDate: LocalDate;
+  timeZoneId: TimeZoneId;
+  amountsMl: readonly [number, number];
+  meals: PrivateNotificationMeal[];
+  hideDetails: true;
+  updatedAtUtc: IsoUtc;
+}
+
+/** Estado completo (detalhes visíveis) ou reduzido (detalhes escondidos). */
+export type DayNotificationData = DayNotificationState | PrivateDayNotificationState;
+
 export interface DayNotificationContent {
   title: string;
   body: string;
   actions: Array<{ action: string; title: string }>;
   tag: string;
   silent: true;
-  data: DayNotificationState;
+  data: DayNotificationData;
 }
 
 const MEAL_WINDOW_MS = 15 * 60_000;
@@ -63,9 +86,29 @@ function hhmm(utc: IsoUtc, timeZoneId: TimeZoneId): string {
   return formatInTimeZone(new Date(utc), timeZoneId, 'HH:mm');
 }
 
+/** Reduz o estado ao mínimo que o SW precisa quando os detalhes estão escondidos. */
+export function privateNotificationData(state: DayNotificationData): PrivateDayNotificationState {
+  return {
+    version: 1,
+    localDate: state.localDate,
+    timeZoneId: state.timeZoneId,
+    amountsMl: [state.amountsMl[0], state.amountsMl[1]],
+    meals: state.meals.map((m) => ({
+      scheduleId: m.scheduleId,
+      dueAtUtc: m.dueAtUtc,
+    })),
+    hideDetails: true,
+    updatedAtUtc: state.updatedAtUtc,
+  };
+}
+
+function isPrivate(state: DayNotificationData): state is PrivateDayNotificationState {
+  return state.hideDetails;
+}
+
 /** Refeição pendente mais próxima com `dueAtUtc` em [agora, agora + 15 min]. */
-function upcomingMeal(meals: readonly NotificationMeal[], nowMs: number): NotificationMeal | undefined {
-  let best: { meal: NotificationMeal; due: number } | undefined;
+function upcomingMeal<M extends PrivateNotificationMeal>(meals: readonly M[], nowMs: number): M | undefined {
+  let best: { meal: M; due: number } | undefined;
   for (const meal of meals) {
     const due = Date.parse(meal.dueAtUtc);
     if (due < nowMs || due - nowMs > MEAL_WINDOW_MS) continue;
@@ -78,41 +121,56 @@ function upcomingMeal(meals: readonly NotificationMeal[], nowMs: number): Notifi
  * Água fora das janelas de refeição; refeição a até 15 min ⇒ "Almoço às 12:30"
  * com "Já comi" / "Mais tarde". Sempre com "atualizado às HH:MM".
  */
-export function buildDayNotification(state: DayNotificationState, nowUtc: IsoUtc): DayNotificationContent {
+export function buildDayNotification(state: DayNotificationData, nowUtc: IsoUtc): DayNotificationContent {
   const updated = `atualizado às ${hhmm(state.updatedAtUtc, state.timeZoneId)}`;
-  const meal = upcomingMeal(state.meals, Date.parse(nowUtc));
-  const base = { tag: DAY_NOTIFICATION_TAG, silent: true as const, data: state };
+  const base = {
+    tag: DAY_NOTIFICATION_TAG,
+    silent: true as const,
+    data: isPrivate(state) ? privateNotificationData(state) : state,
+  };
+  const waterActions = state.amountsMl.map((amountMl) => ({
+    action: encodeAction({ type: 'water', amountMl }),
+    title: `+${ml(amountMl)}`,
+  }));
+  const mealActions = (scheduleId: string) => [
+    {
+      action: encodeAction({ type: 'meal_eaten', scheduleId }),
+      title: 'Já comi',
+    },
+    {
+      action: encodeAction({ type: 'meal_later', scheduleId }),
+      title: 'Mais tarde',
+    },
+  ];
+  const nowMs = Date.parse(nowUtc);
 
+  if (isPrivate(state)) {
+    const meal = upcomingMeal(state.meals, nowMs);
+    return {
+      ...base,
+      title: PRIVATE_NOTIFICATION_TITLE,
+      body: updated,
+      actions: meal !== undefined ? mealActions(meal.scheduleId) : waterActions,
+    };
+  }
+
+  const meal = upcomingMeal(state.meals, nowMs);
   if (meal !== undefined) {
     return {
       ...base,
-      title: state.hideDetails
-        ? PRIVATE_NOTIFICATION_TITLE
-        : `${meal.label} às ${hhmm(meal.dueAtUtc, state.timeZoneId)}`,
+      title: `${meal.label} às ${hhmm(meal.dueAtUtc, state.timeZoneId)}`,
       body: updated,
-      actions: [
-        { action: encodeAction({ type: 'meal_eaten', scheduleId: meal.scheduleId }), title: 'Já comi' },
-        { action: encodeAction({ type: 'meal_later', scheduleId: meal.scheduleId }), title: 'Mais tarde' },
-      ],
+      actions: mealActions(meal.scheduleId),
     };
   }
 
   const { waterTotalMl, waterGoalMl } = state;
-  const title = state.hideDetails
-    ? PRIVATE_NOTIFICATION_TITLE
-    : waterGoalMl !== undefined && waterGoalMl > 0
+  const title =
+    waterGoalMl !== undefined && waterGoalMl > 0
       ? `Água hoje: ${INT_FMT.format(waterTotalMl)} de ${ml(waterGoalMl)}`
       : `Água hoje: ${ml(waterTotalMl)}`;
-  const lines = !state.hideDetails && state.pendingLine ? [state.pendingLine, updated] : [updated];
-  return {
-    ...base,
-    title,
-    body: lines.join('\n'),
-    actions: state.amountsMl.map((amountMl) => ({
-      action: encodeAction({ type: 'water', amountMl }),
-      title: `+${ml(amountMl)}`,
-    })),
-  };
+  const lines = state.pendingLine ? [state.pendingLine, updated] : [updated];
+  return { ...base, title, body: lines.join('\n'), actions: waterActions };
 }
 
 const ACTION_RE = /^(water|meal_eaten|meal_later):(.+)$/;
@@ -139,21 +197,35 @@ export function decodeAction(raw: string): NotificationAction | undefined {
  * Aplica um toque no SW: soma a água (virada do dia ⇒ o total recomeça no dia
  * novo e o primeiro toque já conta nele), tira a refeição comida/adiada da lista.
  */
-export function applyNotificationAction(
-  state: DayNotificationState,
+export function applyNotificationAction<S extends DayNotificationData>(
+  state: S,
   action: NotificationAction,
   nowUtc: IsoUtc,
-): DayNotificationState {
+): S {
   if (action.type === 'water' && !(Number.isInteger(action.amountMl) && action.amountMl > 0)) {
     throw new Error('A quantidade de água deve ser um número inteiro de ml maior que zero.');
   }
   const today = utcToLocalDate(nowUtc, state.timeZoneId);
-  let next: DayNotificationState = { ...state, meals: [...state.meals], updatedAtUtc: nowUtc };
+  // Estado reduzido (detalhes escondidos) não tem total de água para somar.
+  const hasTotal = !isPrivate(state);
+  let next = {
+    ...state,
+    meals: [...state.meals],
+    updatedAtUtc: nowUtc,
+  } as DayNotificationData;
   if (today !== state.localDate) {
     // Virada do dia: nada do dia anterior vale no dia novo.
-    next = { ...next, localDate: today, waterTotalMl: 0, meals: [] };
-    delete next.pendingLine;
+    next = {
+      ...next,
+      localDate: today,
+      meals: [],
+      ...(hasTotal ? { waterTotalMl: 0 } : {}),
+    } as DayNotificationData;
+    if ('pendingLine' in next) delete next.pendingLine;
   }
-  if (action.type === 'water') return { ...next, waterTotalMl: next.waterTotalMl + action.amountMl };
-  return { ...next, meals: next.meals.filter((m) => m.scheduleId !== action.scheduleId) };
+  if (action.type === 'water') {
+    return (isPrivate(next) ? next : { ...next, waterTotalMl: next.waterTotalMl + action.amountMl }) as S;
+  }
+  const meals = (next.meals as PrivateNotificationMeal[]).filter((m) => m.scheduleId !== action.scheduleId);
+  return { ...next, meals } as S;
 }

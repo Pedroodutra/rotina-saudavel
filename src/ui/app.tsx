@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { DataLayer } from '../data';
 import type { ProfileRecord } from '../data/db';
 import { ADULT_NOTICE_VERSION } from '../data/repositories/profile-repo';
 import type { DaySummaryTarget } from '../domain/day-summary';
 import type { SetupStatus } from '../domain/setup';
-import { startDayNotificationSync } from '../pwa/notification-sync';
+import { startDayNotificationSync, syncDayNotification } from '../pwa/notification-sync';
 import { listenToServiceWorker, OPEN_TARGET_PARAM, type OpenTarget } from '../pwa/notifications';
 import { SetupFlow } from './components/setup-flow';
 import { UpdateBanner } from './components/update-banner';
@@ -70,6 +70,12 @@ export function App({ data, updateAvailable = false, onApplyUpdate }: AppProps) 
   const [profileSegment, setProfileSegment] = useState<ProfileSegment>('level');
   // Cadastro inicial (H17) no lugar de Hoje, com a barra de abas.
   const [setupOpen, setSetupOpen] = useState(false);
+  // Sobe quando a fila do SW gravou algo no banco: as telas abertas leem de novo
+  // (sem remontar, para não perder o que a pessoa estiver digitando).
+  const [dataVersion, setDataVersion] = useState(0);
+  // Ao sair do cadastro inicial, o foco vai para o h1 de Hoje.
+  const [focusToday, setFocusToday] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -98,14 +104,22 @@ export function App({ data, updateAvailable = false, onApplyUpdate }: AppProps) 
   useLayoutEffect(() => {
     if (!ready) return undefined;
     void data.training.ensureFullCatalog().catch(() => undefined);
-    const stopSync = startDayNotificationSync(data);
+    let active = true;
+    const refresh = (): void => {
+      if (active) setDataVersion((v) => v + 1);
+    };
+    const stopSync = startDayNotificationSync(data, refresh);
     const stopOpen = listenToServiceWorker(
       () => undefined,
       (target) => {
-        if (target === 'agua') openHealth('water');
+        if (target !== 'agua') return;
+        openHealth('water');
+        // Água pode já estar aberta: consolida o que houver e lê de novo.
+        void syncDayNotification(data, new Date().toISOString()).then(refresh);
       },
     );
     return () => {
+      active = false;
       stopSync();
       stopOpen();
     };
@@ -121,8 +135,15 @@ export function App({ data, updateAvailable = false, onApplyUpdate }: AppProps) 
     else openHealth(SUMMARY_SEGMENT[target]);
   }
 
+  useLayoutEffect(() => {
+    if (!focusToday) return;
+    if (tab === 'today' && !setupOpen) mainRef.current?.querySelector<HTMLElement>('h1')?.focus();
+    setFocusToday(false);
+  }, [focusToday, tab, setupOpen]);
+
   function finishSetup(result: 'enabled' | 'skipped'): void {
     setSetupOpen(false);
+    setFocusToday(true);
     const status: SetupStatus = result === 'enabled' ? 'done' : 'skipped';
     // Com o Balanço ligado, uma falha aqui não traz o cadastro de volta (`setupPending`).
     void data.profile.update({ setupStatus: status }).catch(() => undefined);
@@ -170,7 +191,7 @@ export function App({ data, updateAvailable = false, onApplyUpdate }: AppProps) 
   return (
     <div class="app">
       {banner}
-      <main class="screen">
+      <main class="screen" ref={mainRef}>
         {tab === 'today' && setupOpen && <SetupFlow data={data} onDone={finishSetup} />}
         {tab === 'today' && !setupOpen && (
           <TodayScreen
@@ -180,10 +201,13 @@ export function App({ data, updateAvailable = false, onApplyUpdate }: AppProps) 
             onOpenSummary={openSummary}
             onOpenWizard={() => setTab('training')}
             onCompleteMeasures={() => setSetupOpen(true)}
+            refreshKey={dataVersion}
           />
         )}
         {tab === 'training' && <TrainingScreen data={data} postWorkout />}
-        {tab === 'health' && <HealthHub data={data} value={healthSegment} onChange={setHealthSegment} />}
+        {tab === 'health' && (
+          <HealthHub data={data} value={healthSegment} onChange={setHealthSegment} refreshKey={dataVersion} />
+        )}
         {tab === 'focus' && <FocusScreen data={data} />}
         {tab === 'profile' && <ProfileHub data={data} value={profileSegment} onChange={setProfileSegment} />}
       </main>
