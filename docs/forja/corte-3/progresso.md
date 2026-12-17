@@ -32,11 +32,13 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 | T-321 Painel Hoje e refeição no treino | aprovada | 2 | janela ±60 min recalculada a cada minuto |
 | T-325 Água na barra de notificações | aprovada | 2 | "Tirar da barra" desliga |
 | T-328 Ajustes do corte 3 | aprovada | 2 | privacidade refaz a notificação na hora |
+| T-329 Casca e Hoje | GREEN | — | "pendente com Balanço ligado" = concluído |
 
 ## Testes alterados depois do RED (decisões do maestro)
 
 - **D3-1 (maestro, 17/12/2026):** `src/data/xp-migration.test.ts:97` passa de `db.verno === 2` para `3`. A asserção fixava a versão do schema, não um comportamento; o v3 só acrescenta tabelas. Alternativa (banco separado) perdia a atomicidade do backup e do "Já comi". Única mudança permitida nesse arquivo.
 - **Maestro, onda 4:** `src/ui/screens/training.cut3.test.tsx` linhas 289 e 417: `orderBy('setIndex')` (campo sem índice, lançava SchemaError com qualquer implementação) trocado por `toCollection().sortBy('setIndex')`. Mesma asserção.
+- **Maestro, onda 7 (T-329):** `e2e/offline.spec.ts` ganhou o passo 3b, que pula o cadastro inicial ("Pular" até "Agora não") antes de percorrer as abas. O cadastro do H17 aparece no primeiro uso, no lugar de Hoje. Nenhuma asserção mudou.
 
 ## Para as próximas tarefas (sugestões da Sentinela, onda 1)
 

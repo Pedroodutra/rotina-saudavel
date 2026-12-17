@@ -51,6 +51,13 @@ test('H1: depois de aberto uma vez, o app funciona inteiro em modo avião', asyn
   // 3) Portão 18+.
   await page.getByRole('button', { name: 'Tenho 18 anos ou mais' }).click();
 
+  // 3b) Cadastro inicial do corte 3 (H17): pula as medidas e não liga o Balanço.
+  const main = page.getByRole('main');
+  for (let i = 0; i < 10 && !(await main.getByRole('button', { name: /agora não/i }).isVisible()); i++) {
+    await main.getByRole('button', { name: 'Pular' }).click();
+  }
+  await main.getByRole('button', { name: /agora não/i }).click();
+
   // 4) Todas as abas abrem sem erro.
   const nav = page.getByRole('navigation', { name: 'Seções' });
   for (const label of TABS) {

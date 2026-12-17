@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
+import type { DaySummaryTarget } from '../../domain/day-summary';
 import type { DataNeed } from '../../domain/energy-calibration';
 import { needsExpiredConfirmation, validSeconds, type FocusSession } from '../../domain/focus';
 import type { MedicationLogStatus } from '../../domain/medication';
 import { expandPlan } from '../../domain/recurrence';
 import { deviceTimeZone, localToUtc, utcToLocalDate } from '../../domain/time';
+import { needsMeasuresCard } from '../../domain/setup';
 import { buildTodayView, type TimelineItem, type TodayView } from '../../domain/today';
 import type { LocalDate, Occurrence } from '../../domain/types';
+import { DaySummaryPanel } from '../components/day-summary-panel';
 import { dataNeedText } from '../data-need-text';
 import type { ScreenProps } from '../tabs';
 
@@ -15,6 +18,12 @@ interface TodayScreenProps extends ScreenProps {
   onOpenTraining?: () => void;
   /** Leva à aba Foco. Sem ele, "Abrir Foco" não navega. */
   onOpenFocus?: () => void;
+  /** Com ele, Hoje mostra o painel do dia (H23); tocar num item leva à tela dele. */
+  onOpenSummary?: (target: DaySummaryTarget) => void;
+  /** Com ele e sem plano de treino, Hoje mostra o atalho para o assistente (H18). */
+  onOpenWizard?: () => void;
+  /** Com ele, quem já usava o app vê o cartão de medidas (H17), que abre o cadastro. */
+  onCompleteMeasures?: () => void;
 }
 
 /** Fim aberto para buscar registros por `recordedAtUtc` (a dose pode ser marcada a qualquer hora). */
@@ -25,6 +34,36 @@ interface Loaded {
   view: TodayView;
   suggestedWaterMl?: number;
   extras: Extras;
+  prompts: Prompts;
+}
+
+/** Convites do corte 3, só quando a casca passa o atalho correspondente. */
+interface Prompts {
+  measuresCard: boolean;
+  wizardShortcut: boolean;
+}
+
+interface PromptOptions {
+  measuresCard: boolean;
+  wizardShortcut: boolean;
+}
+
+/** Um convite que não carregou simplesmente não aparece (não é um resumo). */
+async function loadPrompts(data: DataLayer, options: PromptOptions): Promise<Prompts> {
+  const [measuresCard, wizardShortcut] = await Promise.all([
+    options.measuresCard
+      ? (async () => {
+          const [profile, energyEnabled] = await Promise.all([data.profile.get(), data.energy.isEnabled()]);
+          return needsMeasuresCard({
+            setupStatus: profile?.setupStatus,
+            energyEnabled,
+            cardDismissed: profile?.measuresCardDismissedAt !== undefined,
+          });
+        })().catch(() => false)
+      : false,
+    options.wizardShortcut ? data.training.getActivePlan().then((plan) => plan === undefined, () => false) : false,
+  ]);
+  return { measuresCard, wizardShortcut };
 }
 
 /** Resumos do corte 2 (H14/D-E4), fora da linha do tempo. */
@@ -69,7 +108,7 @@ async function loadExtras(data: DataLayer, date: LocalDate): Promise<Extras> {
   return extras;
 }
 
-async function loadToday(data: DataLayer): Promise<Loaded> {
+async function loadToday(data: DataLayer, options: PromptOptions): Promise<Loaded> {
   const timeZoneId = deviceTimeZone();
   const nowUtc = new Date().toISOString();
   const date = utcToLocalDate(nowUtc, timeZoneId);
@@ -82,7 +121,7 @@ async function loadToday(data: DataLayer): Promise<Loaded> {
     data.medication.logsBetween(dayStartUtc, FAR_FUTURE_UTC),
     data.training.nextOccurrence(date),
   ]);
-  const extras = await loadExtras(data, date);
+  const [extras, prompts] = await Promise.all([loadExtras(data, date), loadPrompts(data, options)]);
 
   const waterOccurrences = waterConfig?.plan.enabled ? expandPlan(waterConfig.plan, date, date) : [];
   const medicationOccurrences = medications
@@ -94,8 +133,8 @@ async function loadToday(data: DataLayer): Promise<Loaded> {
     waterConfig?.settings.dailyGoalMl,
   );
   return waterConfig
-    ? { date, view, extras, suggestedWaterMl: waterConfig.settings.suggestedAmountMl }
-    : { date, view, extras };
+    ? { date, view, extras, prompts, suggestedWaterMl: waterConfig.settings.suggestedAmountMl }
+    : { date, view, extras, prompts };
 }
 
 const ANSWER_LABEL: Record<MedicationLogStatus, string> = {
@@ -169,19 +208,28 @@ function FocusInProgress({ session, onOpen }: { session: FocusSession; onOpen: (
 }
 
 /** Linha do tempo do dia (H6), com ação rápida em cada item. Abrir a tela não grava nada. */
-export function TodayScreen({ data, onOpenTraining, onOpenFocus }: TodayScreenProps) {
+export function TodayScreen({
+  data,
+  onOpenTraining,
+  onOpenFocus,
+  onOpenSummary,
+  onOpenWizard,
+  onCompleteMeasures,
+}: TodayScreenProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const wantsCard = onCompleteMeasures !== undefined;
+  const wantsShortcut = onOpenWizard !== undefined;
 
   const reload = useCallback(async () => {
-    const next = await loadToday(data);
+    const next = await loadToday(data, { measuresCard: wantsCard, wizardShortcut: wantsShortcut });
     setLoaded(next);
-  }, [data]);
+  }, [data, wantsCard, wantsShortcut]);
 
   useEffect(() => {
     let active = true;
-    loadToday(data)
+    loadToday(data, { measuresCard: wantsCard, wizardShortcut: wantsShortcut })
       .then((next) => {
         if (active) setLoaded(next);
       })
@@ -191,7 +239,7 @@ export function TodayScreen({ data, onOpenTraining, onOpenFocus }: TodayScreenPr
     return () => {
       active = false;
     };
-  }, [data]);
+  }, [data, wantsCard, wantsShortcut]);
 
   async function act(key: string, action: () => Promise<unknown>): Promise<void> {
     setBusyKey(key);
@@ -231,7 +279,20 @@ export function TodayScreen({ data, onOpenTraining, onOpenFocus }: TodayScreenPr
     );
   }
 
-  const { view, date, suggestedWaterMl, extras } = loaded;
+  const { view, date, suggestedWaterMl, extras, prompts } = loaded;
+
+  async function dismissMeasuresCard(): Promise<void> {
+    setBusyKey('measures-card');
+    setError(null);
+    try {
+      await data.profile.update({ measuresCardDismissedAt: new Date().toISOString() });
+      setLoaded((current) => current && { ...current, prompts: { ...current.prompts, measuresCard: false } });
+    } catch {
+      setError('Não foi possível dispensar o cartão. Tente de novo.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
 
   function renderItem(item: TimelineItem) {
     if (item.kind === 'training') {
@@ -319,6 +380,38 @@ export function TodayScreen({ data, onOpenTraining, onOpenFocus }: TodayScreenPr
     <section aria-labelledby="hoje-titulo">
       <h1 id="hoje-titulo">Hoje</h1>
       <p class="muted today__date">{formatDate(date)}</p>
+
+      {onOpenSummary && <DaySummaryPanel data={data} onOpen={onOpenSummary} />}
+
+      {onCompleteMeasures && prompts.measuresCard && (
+        <section class="card today__measures" aria-labelledby="hoje-medidas-titulo">
+          <h2 id="hoje-medidas-titulo" class="card__title">
+            Complete suas medidas para ligar o Balanço
+          </h2>
+          <p>Altura, ano de nascimento, peso, sexo da fórmula e atividade. Uma por vez, e dá para pular.</p>
+          <div class="card__actions">
+            <button type="button" class="btn btn--primary" onClick={onCompleteMeasures}>
+              Completar medidas
+            </button>
+            <button
+              type="button"
+              class="btn"
+              disabled={busyKey === 'measures-card'}
+              onClick={() => void dismissMeasuresCard()}
+            >
+              Dispensar
+            </button>
+          </div>
+        </section>
+      )}
+
+      {onOpenWizard && prompts.wizardShortcut && (
+        <div class="card__actions today__wizard">
+          <button type="button" class="btn" onClick={onOpenWizard}>
+            Montar treino com o assistente
+          </button>
+        </div>
+      )}
 
       <p class="summary">
         <span class="summary__label">Água registrada hoje</span>
