@@ -11,6 +11,8 @@ import { DEFAULT_NOTIFICATION_AMOUNTS_ML } from '../../domain/day-notification';
 import { DEFAULT_WEIGH_IN_PROMPT, type WeighInPrompt } from '../../domain/post-workout';
 import type { DataModule, LocalTime, RecurrencePlan, RecurrenceRule } from '../../domain/types';
 import { waterWindowTimes } from '../../domain/water';
+import { syncDayNotification } from '../../pwa/notification-sync';
+import { closeDayNotification } from '../../pwa/notifications';
 import { ConsentDialog } from '../components/consent-dialog';
 import { SettingsConfirm } from '../components/settings-confirm';
 import { deliverFile, type DeliveryResult } from '../share';
@@ -34,6 +36,24 @@ const ICS_FILE_NAME = 'rotina-saudavel-lembretes.ics';
  * (bytes ≥ caracteres, então o limite em bytes nunca deixa passar um texto maior que o do serviço).
  */
 const MAX_BACKUP_FILE_BYTES = MAX_BACKUP_FILE_CHARS;
+/** Quanto "Excluir tudo" espera o SW fechar a notificação antes de recarregar. */
+const CLOSE_NOTIFICATION_TIMEOUT_MS = 1000;
+
+/** Fecha a notificação do dia antes do reload; falha ou SW sem resposta não impedem o reload. */
+async function closeNotificationBeforeReload(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, CLOSE_NOTIFICATION_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([closeDayNotification(), timeout]);
+  } catch {
+    // A notificação é um extra; os dados já foram excluídos.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const IMPORT_TOO_BIG = 'Este arquivo é grande demais para ser um backup do app (limite de 50 MB). Seus dados atuais não mudaram.';
 
 interface MedicationAlarms {
@@ -333,6 +353,8 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
         hideDetails,
       };
       await data.profile.update({ dayNotification: prefs });
+      // Refaz a notificação já mostrada com o novo `hideDetails` (nunca lança).
+      if (prefs.enabled) await syncDayNotification(data, new Date().toISOString());
     });
   }
 
@@ -456,6 +478,7 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
     try {
       if (target === 'all') {
         await data.deletion.deleteEverything();
+        await closeNotificationBeforeReload();
         reload();
         return;
       }
@@ -505,6 +528,7 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
       showQueueRetry();
       return;
     }
+    await closeNotificationBeforeReload();
     reload();
   }
 
@@ -613,8 +637,8 @@ export function SettingsScreen({ data, platform, reload = () => location.reload(
         <p id="ajustes-notificacao-dica" class="muted settings__hint">
           O navegador não sabe se o celular está bloqueado. Por isso, ligado, a notificação mostra sempre só “Rotina”,
           sem quantidades nem nome de refeição; os botões continuam funcionando. Para ver a notificação na tela
-          bloqueada do Android, abra Configurações › Notificações › Notificações na tela de bloqueio e escolha mostrar
-          as notificações.
+          bloqueada do Android, abra Configurações › Notificações › Notificações na tela de bloqueio (o caminho pode
+          variar conforme o fabricante) e escolha mostrar as notificações.
         </p>
       </section>
 

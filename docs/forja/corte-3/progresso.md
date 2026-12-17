@@ -29,6 +29,9 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 | T-320 Horários das refeições (tela) | aprovada | 2 | ≤3 lembretes também no repositório |
 | T-324 Ponte página ↔ SW | aprovada | 2 | `rotina:open` com aba aberta; fallback em Água |
 | T-327 Evolução (tela) | aprovada | 2 | botão abaixo dos segmentos |
+| T-321 Painel Hoje e refeição no treino | aprovada | 2 | janela ±60 min recalculada a cada minuto |
+| T-325 Água na barra de notificações | aprovada | 2 | "Tirar da barra" desliga |
+| T-328 Ajustes do corte 3 | aprovada | 2 | privacidade refaz a notificação na hora |
 
 ## Testes alterados depois do RED (decisões do maestro)
 

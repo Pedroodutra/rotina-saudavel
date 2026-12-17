@@ -12,7 +12,13 @@ import {
   type WaterSettings,
   type WaterWindow,
 } from '../../domain/water';
-import { notificationSupport, requestNotificationPermission, showDayNotification } from '../../pwa/notifications';
+import { syncDayNotification } from '../../pwa/notification-sync';
+import {
+  closeDayNotification,
+  notificationSupport,
+  requestNotificationPermission,
+  showDayNotification,
+} from '../../pwa/notifications';
 import { parseList } from '../components/time-list-input';
 import type { ScreenProps } from '../tabs';
 import './health.css';
@@ -81,19 +87,6 @@ async function loadWater(data: DataLayer): Promise<{ loaded: Loaded; form?: Form
   return { loaded: { date, totalMl, settings }, form };
 }
 
-/** Mostra de novo a notificação do dia com o estado do banco, se ela estiver ligada. Nunca lança. */
-async function refreshDayNotification(data: DataLayer): Promise<void> {
-  try {
-    const profile = await data.profile.get();
-    if (profile?.dayNotification?.enabled !== true) return;
-    const nowUtc = new Date().toISOString();
-    const today = utcToLocalDate(nowUtc, profile.timeZoneId);
-    await showDayNotification(await data.daySummary.notificationState(today, nowUtc), nowUtc);
-  } catch {
-    // A notificação é um extra: o registro de água já foi gravado.
-  }
-}
-
 /** Inteiro de ml maior que zero, ou `undefined`. */
 function readAmount(text: string): number | undefined {
   const value = toNumber(text);
@@ -101,7 +94,7 @@ function readAmount(text: string): number | undefined {
 }
 
 const PERMISSION_DENIED =
-  'Sem a permissão de notificação, o app não consegue mostrar a água na barra. Libere em Configurações do Android › Apps › Rotina › Notificações (ou nas permissões do site no navegador) e toque de novo.';
+  'Sem a permissão de notificação, o app não consegue mostrar a água na barra. Libere em Configurações do Android › Apps › Rotina › Notificações (o caminho pode variar conforme o fabricante), ou nas permissões do site no navegador, e toque de novo.';
 
 /**
  * H21: Água na barra de notificações. A permissão só é pedida no toque do botão.
@@ -116,6 +109,7 @@ function NotificationBar({ data }: ScreenProps) {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const [enabled, setEnabled] = useState(false);
 
   useEffect(() => {
     if (support !== 'supported') return;
@@ -123,8 +117,10 @@ function NotificationBar({ data }: ScreenProps) {
     data.profile
       .get()
       .then((profile) => {
+        if (!active) return;
         const saved = profile?.dayNotification?.amountsMl;
-        if (active && saved) setAmounts([String(saved[0]), String(saved[1])]);
+        if (saved) setAmounts([String(saved[0]), String(saved[1])]);
+        setEnabled(profile?.dayNotification?.enabled === true);
       })
       .catch(() => undefined);
     return () => {
@@ -168,12 +164,37 @@ function NotificationBar({ data }: ScreenProps) {
         hideDetails: profile?.dayNotification?.hideDetails ?? true,
       };
       await data.profile.update({ dayNotification: prefs });
+      setEnabled(true);
       const nowUtc = new Date().toISOString();
       const today = utcToLocalDate(nowUtc, profile?.timeZoneId ?? deviceTimeZone());
       await showDayNotification(await data.daySummary.notificationState(today, nowUtc), nowUtc);
       setStatus('Notificação mostrada na barra.');
     } catch {
       setError('Não foi possível mostrar a notificação. Tente de novo.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function hide(): Promise<void> {
+    if (busy) return;
+    setError(null);
+    setStatus('');
+    setBusy(true);
+    try {
+      const current = (await data.profile.get())?.dayNotification;
+      const prefs: DayNotificationPrefs = {
+        enabled: false,
+        amountsMl: current?.amountsMl ?? [DEFAULT_NOTIFICATION_AMOUNTS_ML[0], DEFAULT_NOTIFICATION_AMOUNTS_ML[1]],
+        hideDetails: current?.hideDetails ?? true,
+      };
+      await data.profile.update({ dayNotification: prefs });
+      setEnabled(false);
+      // Sem esperar: o SW pode demorar a responder, e a preferência já está desligada no banco.
+      closeDayNotification().catch(() => undefined);
+      setStatus('Notificação tirada da barra.');
+    } catch {
+      setError('Não foi possível tirar a notificação da barra. Tente de novo.');
     } finally {
       setBusy(false);
     }
@@ -232,6 +253,11 @@ function NotificationBar({ data }: ScreenProps) {
           <button type="button" class="btn" disabled={busy} onClick={() => void show()}>
             Mostrar na barra de notificações
           </button>
+          {enabled && (
+            <button type="button" class="btn" disabled={busy} onClick={() => void hide()}>
+              Tirar da barra de notificações
+            </button>
+          )}
           <p role="status" class="muted">
             {status}
           </p>
@@ -331,7 +357,7 @@ export function WaterScreen({ data }: ScreenProps) {
       });
       await reload(false);
       setStatus(`${amountMl} ml registrados.`);
-      void refreshDayNotification(data);
+      void syncDayNotification(data, new Date().toISOString());
     } catch {
       setSaveError('Não foi possível salvar o registro. Tente de novo.');
     } finally {

@@ -13,6 +13,8 @@ interface MealAdjustProps extends ScreenProps {
 
 /** "Do horário" = horário efetivo a até 60 min de agora (antes ou depois). */
 const WINDOW_MS = 60 * 60_000;
+/** A janela anda com o relógio: recalcula a cada minuto enquanto o treino está na tela. */
+const REFRESH_MS = 60_000;
 
 interface Day {
   date: LocalDate;
@@ -86,8 +88,12 @@ export function MealAdjust({ data, sessionId }: MealAdjustProps) {
     mountedRef.current = true;
     // Falha ao ler: o ajuste é um atalho; sem dados, simplesmente não aparece.
     reload().catch(() => undefined);
+    const timer = setInterval(() => {
+      reload().catch(() => undefined);
+    }, REFRESH_MS);
     return () => {
       mountedRef.current = false;
+      clearInterval(timer);
     };
   }, [reload]);
 
@@ -108,6 +114,8 @@ export function MealAdjust({ data, sessionId }: MealAdjustProps) {
 
   function toggle(): void {
     focusRef.current = open ? 'toggle' : 'title';
+    // Ao abrir, a janela de ±60 min é recalculada com a hora de agora.
+    if (!open) reload().catch(() => undefined);
     setOpen(!open);
   }
 
