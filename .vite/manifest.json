@@ -1,0 +1,27 @@
+{
+  "index.html": {
+    "file": "assets/index-CNcGig0Y.js",
+    "name": "index",
+    "src": "index.html",
+    "isEntry": true,
+    "dynamicImports": [
+      "src/data/seed/taco.generated.json",
+      "node_modules/workbox-window/build/workbox-window.prod.es5.mjs"
+    ],
+    "css": [
+      "assets/index-BRsT0qZA.css"
+    ]
+  },
+  "node_modules/workbox-window/build/workbox-window.prod.es5.mjs": {
+    "file": "assets/workbox-window.prod.es5-Bd17z0YL.js",
+    "name": "workbox-window.prod.es5",
+    "src": "node_modules/workbox-window/build/workbox-window.prod.es5.mjs",
+    "isDynamicEntry": true
+  },
+  "src/data/seed/taco.generated.json": {
+    "file": "assets/taco.generated-Dn0eJnHy.js",
+    "name": "taco.generated",
+    "src": "src/data/seed/taco.generated.json",
+    "isDynamicEntry": true
+  }
+}
