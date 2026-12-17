@@ -26,7 +26,7 @@ Aceite: Dado um app novo, quando preencho as 5 medidas e toco "Ligar o Balanço"
 - Quando não há plano de treino, a aba Treino abre o assistente em vez de uma tela vazia. Hoje também mostra um atalho para ele.
 - Os passos (na ordem pedida pelo Pedro):
   1. **Quantas vezes por semana** (2 a 7) e **quais dias** (seg…dom). Exemplo: 5 vezes, de segunda a sexta.
-  2. **Divisão**: quantos treinos diferentes (A; AB; ABC; ABCD; ABCDE). Os treinos se revezam nos dias marcados. Com ABC em 5 dias, a sequência fica A, B, C, A, B, e na semana seguinte continua de onde parou (a fila de treino que já existe).
+  2. **Divisão**: quantos treinos diferentes (A; AB; ABC; ABCD; ABCDE). Os treinos se revezam nos dias marcados, e **a sequência só avança quando a pessoa confirma que fez**. Se o A não foi feito na segunda, o A aparece de novo na terça. Com ABC em 5 dias, a sequência é A, B, C, A, B, e a semana seguinte continua de onde parou (a fila de treino que já existe).
   3. **Cada treino (A, B, C…)**: a pessoa escolhe **os grupamentos** daquele treino. Pode marcar um atalho amplo, **Superiores** (peito, costas, ombros, bíceps, tríceps) ou **Inferiores** (quadríceps, posteriores, glúteos, panturrilha), ou marcar grupos específicos. Abdômen é um grupo à parte.
   4. **Exercícios do treino**: a lista mostra **só os exercícios dos grupamentos escolhidos**, separados por grupo, com busca e filtro de equipamento. A pessoa toca para incluir, e cada exercício entra com séries, repetições e descanso padrão (ex.: 3 × 10, 90 s), que podem ser ajustados. Um botão "Sugerir" preenche 1 ou 2 exercícios por grupo para quem não quer escolher.
   5. **Confirmação**: um resumo de cada treino com os dias da semana, e o botão "Criar treino". Nenhum campo novo para digitar.
@@ -34,6 +34,24 @@ Aceite: Dado um app novo, quando preencho as 5 medidas e toco "Ligar o Balanço"
 - O treino criado é um plano normal: dá para editar depois, como hoje.
 
 Aceite: Dado nenhum plano, quando marco 5 vezes (seg a sex), escolho ABC, no A marco Peito e Tríceps e a lista mostra só exercícios de peito e tríceps, e confirmo, então tenho um plano com A, B e C em seg–sex, e a fila começa no A.
+
+## H20. Execução do treino na academia
+
+- **Iniciar o treino do dia** (ex.: "Iniciar treino A") abre a lista de exercícios daquele treino, com séries, repetições e descanso planejados.
+- **Qualquer ordem**: a pessoa toca em qualquer exercício para começar por ele (a academia nem sempre deixa seguir a ordem planejada). Os feitos ficam marcados, e os que faltam continuam na lista.
+- **Registrar a série depois de fazer**: a pessoa faz a série e informa as repetições e a carga (já vêm preenchidas com o planejado ou com a última vez). Ao salvar, **abre o cronômetro de descanso**.
+- **Cronômetro de descanso**:
+  - Na primeira série da sessão, ele pergunta "Quanto tempo descansar?", já com o descanso planejado (ex.: 1:30). O valor escolhido **vira o padrão da sessão** para as séries seguintes.
+  - Dá para **pausar**, **retomar**, **mudar o valor e reiniciar** e tocar em **"+30 s"** (1:30 vira 2:00).
+  - Tudo é registrado: o descanso planejado, o tempo efetivamente descansado e os acréscimos. O gasto por série (D-E1) usa o descanso real.
+- **Exercícios que ficaram faltando**: ao concluir o treino com exercícios não feitos, o app mostra "Você não fez: X, Y. Quer passar para outro treino deste ciclo?" e lista os próximos treinos do ciclo atual (ex.: B ou C).
+  - A pessoa escolhe para onde vai cada um, ou "não passar".
+  - Um exercício passado aparece como **"extra deste ciclo"** no treino escolhido.
+  - Ele **nunca** volta para o mesmo treino (não repete A) e **não passa para o próximo ciclo**: quando o A começa de novo, os extras não feitos somem, e o registro de que ficaram para trás continua no histórico.
+
+Aceite: Dado o treino A com 5 exercícios, quando faço 3, concluo e passo os outros 2 para o C, então o B aparece normal, o C aparece com os 2 extras, e no próximo A eles não aparecem.
+
+Aceite: Dado o descanso padrão de 1:30, quando toco "+30 s", então o cronômetro mostra 2:00, e o registro da série guarda 120 s de descanso.
 
 ## H19. Catálogo de exercícios ampliado
 
