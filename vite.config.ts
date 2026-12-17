@@ -19,7 +19,8 @@ export default defineConfig({
       manifest: {
         name: 'Rotina Saudável',
         short_name: 'Rotina',
-        description: 'Água, medicamentos e treino — 100% offline.',
+        description:
+          'Água, remédios, treino, alimentação, foco, ciclo (opcional), XP/nível e balanço energético estimado (opcional) — 100% offline, dados só no aparelho.',
         lang: 'pt-BR',
         start_url: '/',
         scope: '/',

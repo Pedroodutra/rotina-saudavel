@@ -1,6 +1,7 @@
 # Rotina Saudável
 
-App web instalável (PWA) para organizar **água, remédios e treino**. Funciona 100% offline:
+App web instalável (PWA) para organizar **água, remédios, treino, alimentação, foco, ciclo
+menstrual (opcional), XP/nível e balanço energético estimado (opcional)**. Funciona 100% offline:
 depois de aberto uma vez, roda em modo avião, e os dados ficam só no aparelho (IndexedDB).
 Não tem servidor, conta nem rastreamento. É destinado a pessoas com 18 anos ou mais e não
 dá orientação médica.
@@ -23,7 +24,7 @@ Outros comandos:
 | `npm run build` | build de produção em `dist/` (com service worker) |
 | `npm run preview` | serve o build localmente |
 | `npm run check:bundle` | falha se o JS inicial passar de 300 KB gzip (rode depois do build) |
-| `npm run e2e` | Playwright: jornada offline sobre o build (rode `npm run build` antes) |
+| `npm run e2e` | Playwright: jornadas offline sobre o build (`e2e/offline.spec.ts` do corte 1 e `e2e/offline-cut2.spec.ts` com Alimentação, Foco, XP e Ciclo); rode `npm run build` antes |
 | `npm run icons` | regenera os ícones PNG de `public/icons/` |
 
 Para o e2e, instale o navegador uma vez com `npx playwright install chromium`. Se o download
@@ -32,9 +33,10 @@ não for possível, aponte para um Chromium já instalado com
 
 ## Arquitetura
 
-- `src/domain/` — regras puras em TypeScript (água, recorrência, remédios, treino, `.ics`, alarme, backup); sem DOM nem banco.
+- `src/domain/` — regras puras em TypeScript (água, recorrência, remédios, treino, alimentação, foco, ciclo, XP, energia e calibração, consentimentos, `.ics`, alarme, backup); sem DOM nem banco.
 - `src/data/` — persistência com Dexie (IndexedDB), cifra de campos e serviços de backup/exclusão.
-- `src/ui/` — telas em Preact com abas por estado local (sem roteador); dados injetados por props.
+- `src/ui/` — telas em Preact com 5 abas por estado local (sem roteador): **Hoje · Treino · Saúde** (Água, Alimentação, Remédios) **· Foco · Perfil** (Nível, Ciclo, Balanço, Ajustes); dados injetados por props.
+- Banco Dexie na versão 2: a v1 não foi alterada; a v2 só acrescenta as tabelas novas, e o `upgrade` lança o XP retroativo dos treinos já concluídos (idempotente, pela `reward_key`).
 - `src/pwa/` — registro do service worker (Workbox via `vite-plugin-pwa`), atualização só quando a pessoa toca em "Atualizar".
 - Fronteiras checadas pelo ESLint: o domínio não importa dados/UI; dados não importam UI.
 
@@ -86,6 +88,76 @@ O app é estático: basta publicar a pasta `dist`. Nenhum segredo é necessário
 - **iPhone (Safari):** abra o endereço no Safari → botão **Compartilhar** → **Adicionar à Tela
   de Início** → **Adicionar**. Abra pelo ícone uma vez com internet.
 
+## Módulos do corte 2
+
+> **Tudo o que o app calcula sobre energia é estimativa populacional.** As fórmulas valem
+> para médias de grupos e podem errar bastante para uma pessoa. O app **não** recomenda meta,
+> déficit, superávit nem piso calórico, **não** prevê perda de peso e **não** dá orientação
+> médica ou nutricional. Condições de saúde, gravidez/lactação ou orientação profissional
+> prevalecem sobre qualquer número mostrado aqui.
+
+### Alimentação (Saúde → Alimentação)
+
+- Catálogo **próprio** de alimentos (sem base externa): nome, porção-base em g, ml ou unidade,
+  e kcal, proteína, carboidrato e gordura por porção. Os valores vêm do rótulo, digitados por você.
+- Refeições (café da manhã, almoço, lanche, jantar ou nome livre) com vários itens. Cada item
+  guarda uma cópia dos valores nutricionais: editar o alimento depois não muda o diário antigo.
+- Modelos de refeição (registrar de novo com um toque), totais da **ingestão informada** por dia
+  e por semana e metas manuais opcionais.
+- Botão **Dia completo**: só os dias marcados entram na calibração do Balanço (dia sem marcação
+  não é tratado como "comi pouco").
+
+### Foco (aba Foco)
+
+- Planos de atividade com duração-alvo, dias da semana e meta semanal opcional.
+- Iniciar, pausar, retomar e encerrar; um cronômetro por vez. Tempo válido = duração − pausas.
+- Se você reabre o app depois do horário-alvo com a sessão ativa, o app **não** encerra sozinho:
+  você escolhe registrar até o alvo, ajustar o horário final ou descartar.
+- Histórico da semana por atividade, comparado com a meta semanal.
+
+### XP e nível (Perfil → Nível)
+
+- Treino concluído: **40 XP** por ocorrência. Foco: **1 XP por bloco completo de 5 min** de tempo
+  válido, contado até a duração-alvo, com teto de **12 XP (60 min) por atividade por dia**.
+- Água, alimentação, remédios, ciclo e balanço **não** dão XP. Excluir uma sessão premiada lança
+  um estorno; o histórico de XP só cresce (lançamentos e estornos).
+- Nível n começa em `floor(100 × (n − 1)^1,5)` XP. O nível nunca cai por inatividade e não há
+  sequência punitiva. A tela mostra também o percentual semanal de planos cumpridos.
+
+### Ciclo menstrual (opcional; Perfil → Ajustes → Ligar Ciclo)
+
+- Desligado por padrão. Ao ligar, aparece uma explicação e um **consentimento separado**, gravado
+  com data e versão do texto; o segmento **Ciclo** passa a aparecer em Perfil.
+- Registro descritivo: início do sangramento, sintomas, energia de 1 a 5 e observação, tudo
+  **cifrado no aparelho**. Não prevê ovulação nem fase, não muda o treino e não recomenda nada.
+- Desligar só esconde a área; excluir apaga os dados do ciclo e o consentimento.
+
+### Balanço energético estimado (opcional; Perfil → Ajustes → Ligar Balanço)
+
+Também pede consentimento próprio. Peso, altura, ano de nascimento e sexo usado na fórmula são
+opcionais e cifrados; sem eles, a estimativa não é calculada e o app diz o que falta. Cada
+número mostra **fonte, premissas, margem e versão do modelo** (`energy-model@1`).
+
+| Parte | Como é estimada | Fonte | Margem exibida |
+| --- | --- | --- | --- |
+| Gasto em repouso | `10×kg + 6,25×cm − 5×idade + 5` (masc.) ou `− 161` (fem.) | Mifflin-St Jeor (1990) | ±10% |
+| Atividade do dia a dia | Fator escolhido por você: 1,2 (sentada), 1,4 (em pé/andando), 1,6 (trabalho físico) | Fatores de atividade usuais | entra na faixa do repouso |
+| Gasto do treino | **Por série**: tempo de trabalho (`reps × s/rep`, padrão 3 s, ou a duração registrada) e descanso real entre séries (limitado a 2× o planejado); MET vigoroso se RIR ≤ 2 ou carga ≥ 80% do melhor e1RM, moderado nos demais, leve no aquecimento, 1,5 no descanso; `kcal = Σ (MET − 1) × kg × horas` | METs do *2024 Adult Compendium of Physical Activities* | ±25% |
+| Balanço do dia | `ingestão informada − (repouso × fator + treinos)`, mostrado como faixa mínimo–máximo e com o rótulo "estimativa"; dia sem refeições completas aparece como "ingestão incompleta" | — | soma das margens |
+
+O Foco não entra no gasto (é atividade sentada). Treino pulado ou descartado também não.
+
+**Calibração adaptativa.** A fórmula é só o ponto de partida. Numa janela de 28 dias, com pelo
+menos 14 dias marcados como completos e 4 pesagens, o app calcula um *gasto observado*
+(`ingestão média − tendência do peso × ρ`, com a tendência por regressão linear das pesagens e
+ρ = 7.700 kcal/kg usado só retrospectivamente, com faixa de 5.500 a 9.500 propagada para a
+incerteza). O fator `k = observado / fórmula` (limitado a 0,7–1,3) é combinado com a fórmula
+por um peso de confiança `w` que cresce com a quantidade e a completude dos dados; a margem
+diminui conforme `w` aumenta. A tela mostra lado a lado a fórmula, o observado, o calibrado,
+`w` e os dados usados, e diz o que falta para melhorar a estimativa (pesar, marcar dia completo),
+sem notificação nem cobrança. O gráfico de 7 e 30 dias mostra ingestão, gasto estimado e peso
+para comparação; nada disso é previsão de perda de peso.
+
 ## Lembretes com o app fechado
 
 Um PWA não consegue tocar alarme com o app fechado. Por isso o app entrega os horários para
@@ -130,8 +202,9 @@ lugar e escolha o arquivo no Drive/Arquivos. Sem a senha, o backup não pode ser
 Itens que só um celular de verdade confirma. Faça em Android e iPhone:
 
 1. **Instalação e modo avião:** instale (seção acima), abra uma vez, ative o modo avião,
-   feche o app de vez e abra pelo ícone. Navegue pelas 5 abas e registre água: tudo deve
-   funcionar.
+   feche o app de vez e abra pelo ícone. Navegue pelas 5 abas, registre água, cadastre um
+   alimento e registre uma refeição, faça uma sessão curta de Foco e ligue o Ciclo: tudo deve
+   funcionar sem internet.
 2. **Atualização:** publique uma versão nova, abra o app com internet: deve aparecer
    "Nova versão disponível"; nada muda até tocar em **Atualizar**.
 3. **.ics substitui eventos:** exporte e importe o `.ics`; mude um horário de remédio, exporte
@@ -143,6 +216,52 @@ Itens que só um celular de verdade confirma. Faça em Android e iPhone:
    deve aparecer no app Relógio no horário certo.
 6. **Compartilhar → Drive:** exporte um backup, salve no Drive, apague os dados do app,
    importe o arquivo com a senha e confira os registros.
+
+### Migração v1 → v2 num aparelho que já tem dados
+
+Confere que quem já usa o corte 1 (água, remédios e treino) atualiza sem perder nada. Use um
+aparelho (ou um perfil de navegador) só para isso, porque os passos criam dados de teste.
+
+**Preparar o build do corte 1**
+
+1. Publique a branch `main` (corte 1) num endereço HTTPS fixo (Cloudflare Pages/Netlify, seção
+   acima). Anote o endereço: o corte 2 precisa ser publicado **no mesmo endereço** depois, senão
+   é outro app, com outro banco.
+
+**Android (Chrome)**
+
+1. Abra o endereço no Chrome → menu ⋮ → **Instalar app**. Abra pelo ícone e confirme 18+.
+2. Crie dados do corte 1: configure a água e registre 2 copos; cadastre um remédio e marque uma
+   dose; crie um plano de treino e **conclua e confirme** pelo menos uma sessão (anote quantas).
+3. Em **Ajustes → Backup → Exportar**, gere um backup com senha e guarde o arquivo (é o
+   "backup antigo" do passo 8).
+4. Publique o corte 2 no mesmo endereço. Abra o app instalado com internet: deve aparecer
+   **"Nova versão disponível"**; nada muda até tocar em **Atualizar**. Toque em **Atualizar**.
+5. Confira que as abas agora são **Hoje · Treino · Saúde · Foco · Perfil** e que água (Saúde →
+   Água), remédios (Saúde → Remédios) e o histórico de treino continuam iguais.
+6. **XP retroativo:** em **Perfil → Nível**, o total deve ser **40 XP × treinos concluídos** antes
+   da atualização (água e remédios não contam). Feche e abra o app de novo: o total não pode
+   mudar (o XP retroativo é lançado uma vez só).
+7. Ative o modo avião e repita a navegação: tudo deve abrir.
+8. **Backup antigo:** em **Ajustes → Excluir tudo**, apague os dados (o app volta ao início).
+   Depois, em **Ajustes → Backup → Importar**, escolha o arquivo do passo 3 e digite a senha.
+   Os registros do corte 1 devem voltar, e **Perfil → Nível** deve mostrar de novo o mesmo XP
+   retroativo do passo 6 (sem dobrar). Importar o mesmo arquivo uma segunda vez também não pode
+   duplicar o XP.
+
+**iPhone (Safari)**
+
+1. Abra o endereço no **Safari** → **Compartilhar** → **Adicionar à Tela de Início** →
+   **Adicionar**. Abra **pelo ícone** (o app da Tela de Início tem armazenamento próprio,
+   separado do Safari; faça todos os passos pelo ícone).
+2. Repita os passos 2 e 3 do Android. Para guardar o backup, use **Salvar em Arquivos**.
+3. Publique o corte 2 no mesmo endereço e abra o app pelo ícone com internet. Se o aviso de
+   nova versão não aparecer logo, feche o app de vez (deslize para cima no seletor de apps) e
+   abra de novo; toque em **Atualizar**.
+4. Repita os passos 5 a 8 do Android. Na importação, escolha o arquivo em **Arquivos**.
+
+Anote em cada aparelho: versão do sistema e do navegador, quantos treinos havia, o XP mostrado
+antes e depois do reinício e da importação, e qualquer dado que não voltou.
 
 ## Ícones
 
