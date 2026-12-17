@@ -33,7 +33,8 @@ function segmentsFor(modules: Modules): Segment<ProfileSegment>[] {
  * Relê os módulos ao abrir a aba (montagem) e quando Ajustes avisa (`onModulesChanged`).
  * Cada segmento renderiza a tela já existente, com o próprio `<h1>`.
  * Evolução (H25) é um botão logo abaixo do grupo, fora dele (D3-14: os segmentos são
- * fixos até o corte 4); aberta, ocupa o lugar do segmento, e tocar um segmento volta a ele.
+ * fixos até o corte 4); aberta, ocupa o lugar do segmento e nenhum segmento fica
+ * pressionado. Tocar um segmento volta a ele; tocar "Evolução" de novo volta ao anterior.
  */
 export function ProfileHub({ data, value, onChange }: ProfileHubProps) {
   const [modules, setModules] = useState<Modules | null>(null);
@@ -80,12 +81,12 @@ export function ProfileHub({ data, value, onChange }: ProfileHubProps) {
 
   return (
     <div class="hub">
-      <Segmented label="Perfil" segments={segments} value={current} onChange={chooseSegment} />
+      <Segmented label="Perfil" segments={segments} value={evolution ? null : current} onChange={chooseSegment} />
       <button
         type="button"
         class="btn hub__extra"
         aria-pressed={evolution ? 'true' : 'false'}
-        onClick={() => setEvolution(true)}
+        onClick={() => setEvolution((open) => !open)}
       >
         Evolução
       </button>

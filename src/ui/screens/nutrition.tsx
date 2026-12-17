@@ -153,6 +153,8 @@ interface ScheduleRow {
   schedule: MealSchedule;
   plan: RecurrencePlan;
   today: EffectiveMeal | undefined;
+  /** Fuso do perfil, para mostrar "Adiada para HH:mm". */
+  timeZoneId: string;
 }
 
 function scheduleTime(plan: RecurrencePlan): string {
@@ -168,8 +170,8 @@ function scheduleDays(plan: RecurrencePlan): string {
     .join(', ');
 }
 
-/** Estado de hoje: "Pendente", "Comida", "Adiada para 13:00"… */
-function scheduleState(meal: EffectiveMeal | undefined): string {
+/** Estado de hoje: "Pendente", "Comida", "Adiada para 13:00" (no fuso do perfil)… */
+function scheduleState(meal: EffectiveMeal | undefined, timeZoneId: string): string {
   if (!meal) return 'Hoje não';
   switch (meal.state) {
     case 'pending':
@@ -180,14 +182,17 @@ function scheduleState(meal: EffectiveMeal | undefined): string {
       return 'Juntada com a próxima';
     case 'postponed':
       if (meal.afterWorkout || meal.dueAtUtc === undefined) return 'Adiada para depois do treino';
-      return `Adiada para ${formatInTimeZone(new Date(meal.dueAtUtc), deviceTimeZone(), 'HH:mm')}`;
+      return `Adiada para ${formatInTimeZone(new Date(meal.dueAtUtc), timeZoneId, 'HH:mm')}`;
   }
 }
 
 async function loadSchedules(data: DataLayer): Promise<ScheduleRow[]> {
-  const [list, day] = await Promise.all([data.mealSchedule.list(), data.mealSchedule.day(today())]);
+  // O mesmo fuso que o repositório usa para o plano das refeições: o do perfil.
+  const timeZoneId = (await data.profile.get())?.timeZoneId ?? deviceTimeZone();
+  const date = utcToLocalDate(new Date().toISOString(), timeZoneId);
+  const [list, day] = await Promise.all([data.mealSchedule.list(), data.mealSchedule.day(date)]);
   return list
-    .map(({ schedule, plan }) => ({ schedule, plan, today: day.find((m) => m.schedule.id === schedule.id) }))
+    .map(({ schedule, plan }) => ({ schedule, plan, timeZoneId, today: day.find((m) => m.schedule.id === schedule.id) }))
     .sort((a, b) => scheduleTime(a.plan).localeCompare(scheduleTime(b.plan)));
 }
 
@@ -255,7 +260,7 @@ function MealSchedulesSection({ data }: ScreenProps) {
               <li key={schedule.id} class="nutrition__schedule">
                 <span>
                   <strong>{`${schedule.label} · ${scheduleTime(row.plan)}`}</strong>
-                  {` · ${scheduleDays(row.plan)} · Hoje: ${scheduleState(row.today)}`}
+                  {` · ${scheduleDays(row.plan)} · Hoje: ${scheduleState(row.today, row.timeZoneId)}`}
                 </span>
                 <span class="form__actions">
                   <button type="button" class="btn" onClick={() => setEditing(schedule.id)}>

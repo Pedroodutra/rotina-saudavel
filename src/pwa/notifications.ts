@@ -9,7 +9,7 @@ import { buildDayNotification, DAY_NOTIFICATION_TAG, type DayNotificationState }
  */
 
 /** Mensagens SW → página. */
-export type SwToPageMessage = { type: 'rotina:events-queued' };
+export type SwToPageMessage = { type: 'rotina:events-queued' } | { type: 'rotina:open'; target: OpenTarget };
 
 /** Parâmetro de URL com que o SW abre o app no lugar certo (sem dado pessoal). */
 export const OPEN_TARGET_PARAM = 'abrir';
@@ -18,6 +18,12 @@ export type OpenTarget = 'agua';
 export type NotificationSupport = 'supported' | 'no_actions' | 'unsupported';
 
 const EVENTS_QUEUED_TYPE: SwToPageMessage['type'] = 'rotina:events-queued';
+const OPEN_TYPE: SwToPageMessage['type'] = 'rotina:open';
+const OPEN_TARGETS: readonly OpenTarget[] = ['agua'];
+
+function isOpenTarget(value: unknown): value is OpenTarget {
+  return OPEN_TARGETS.includes(value as OpenTarget);
+}
 
 function hasNotificationApi(): boolean {
   return typeof Notification !== 'undefined';
@@ -71,15 +77,20 @@ export async function closeDayNotification(): Promise<void> {
   }
 }
 
-/** Ouve o SW e chama `onEventsQueued` (a casca consolida a fila e atualiza a tela). */
-export function listenToServiceWorker(onEventsQueued: () => void): () => void {
+/**
+ * Ouve o SW: `onEventsQueued` (a casca consolida a fila e atualiza a tela) e, se
+ * passado, `onOpen(target)` quando a pessoa toca no texto da notificação com o app
+ * aberto (a casca leva para o lugar certo, T-329).
+ */
+export function listenToServiceWorker(onEventsQueued: () => void, onOpen?: (target: OpenTarget) => void): () => void {
   if (!hasServiceWorker()) return () => undefined;
   const sw = navigator.serviceWorker;
   const listener = (event: MessageEvent): void => {
     const message: unknown = event.data;
-    if (typeof message === 'object' && message !== null && (message as { type?: unknown }).type === EVENTS_QUEUED_TYPE) {
-      onEventsQueued();
-    }
+    if (typeof message !== 'object' || message === null) return;
+    const { type, target } = message as { type?: unknown; target?: unknown };
+    if (type === EVENTS_QUEUED_TYPE) onEventsQueued();
+    else if (type === OPEN_TYPE && isOpenTarget(target)) onOpen?.(target);
   };
   sw.addEventListener('message', listener);
   return () => sw.removeEventListener('message', listener);

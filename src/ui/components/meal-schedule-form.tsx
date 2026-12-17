@@ -91,6 +91,21 @@ function catalogItem(food: CatalogFood, portion: Portion): MealTemplateItem {
   return { ...catalogSnapshot(food), defaultQuantityMilli: portionToGramsMilli(food, portion) };
 }
 
+function parseReminder(value: string): number {
+  return /^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+}
+
+/** Posições dos lembretes com problema: valor que não é minuto inteiro ≥ 0 ou repetido. */
+function invalidReminders(values: readonly string[]): Set<number> {
+  const minutes = values.map(parseReminder);
+  const valid = (m: number): boolean => Number.isSafeInteger(m) && m >= 0;
+  const invalid = new Set<number>();
+  minutes.forEach((m, i) => {
+    if (!valid(m) || minutes.some((other, j) => j !== i && other === m)) invalid.add(i);
+  });
+  return invalid;
+}
+
 /** Valida o rascunho; devolve os erros ou o horário pronto para gravar. */
 function readDraft(draft: Draft): { errors: Errors } | { input: NewMealSchedule } {
   const errors: Errors = {};
@@ -104,7 +119,7 @@ function readDraft(draft: Draft): { errors: Errors } | { input: NewMealSchedule 
     errors.items = 'A quantidade de cada item deve ser um número maior que zero e de no máximo 10.000.';
   }
 
-  const reminders = draft.reminders.map((r) => (/^\d+$/.test(r.trim()) ? Number(r.trim()) : Number.NaN));
+  const reminders = draft.reminders.map(parseReminder);
   if (!reminders.every((m) => Number.isSafeInteger(m) && m >= 0)) {
     errors.reminders = 'Cada lembrete deve ser um número inteiro de minutos, a partir de 0.';
   } else if (new Set(reminders).size !== reminders.length) {
@@ -159,6 +174,8 @@ export function MealScheduleForm({ data, scheduleId, onSaved, onCancel }: MealSc
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
+  const searchRef = useRef<HTMLDivElement>(null);
+  const remindersRef = useRef<HTMLFieldSetElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -247,6 +264,17 @@ export function MealScheduleForm({ data, scheduleId, onSaved, onCancel }: MealSc
     setStatus(`${food.name} acrescentado aos itens planejados.`);
     setPicking(null);
     setSearchKey((k) => k + 1);
+    focusSearch();
+  }
+
+  function focusSearch(): void {
+    // A busca estava escondida (e é remontada): o foco volta para o campo depois de renderizar.
+    requestAnimationFrame(() => searchRef.current?.querySelector<HTMLInputElement>('input')?.focus());
+  }
+
+  function cancelPortion(): void {
+    setPicking(null);
+    focusSearch();
   }
 
   function saveMeasureGrams(food: CatalogFood, measureId: string, grams: number): void {
@@ -262,6 +290,20 @@ export function MealScheduleForm({ data, scheduleId, onSaved, onCancel }: MealSc
 
   function setReminder(index: number, value: string): void {
     setDraft((d) => (d ? { ...d, reminders: d.reminders.map((r, i) => (i === index ? value : r)) } : d));
+  }
+
+  function removeReminder(index: number): void {
+    setDraft((d) => (d ? { ...d, reminders: d.reminders.filter((_, j) => j !== index) } : d));
+    // O botão some: o foco vai para o lembrete anterior ou, sem ele, para "Adicionar lembrete".
+    requestAnimationFrame(() => {
+      const group = remindersRef.current;
+      if (!group) return;
+      const target =
+        index > 0
+          ? group.querySelector<HTMLInputElement>(`#${CSS.escape(`${baseId}-lembrete-${index}`)}`)
+          : group.querySelector<HTMLButtonElement>('[data-add-reminder]');
+      target?.focus();
+    });
   }
 
   async function submit(e: Event): Promise<void> {
@@ -287,6 +329,8 @@ export function MealScheduleForm({ data, scheduleId, onSaved, onCancel }: MealSc
   }
 
   const { reminders, items } = draft;
+  const reminderErrorId = `${baseId}-lembretes-erro`;
+  const badReminders = errors.reminders ? invalidReminders(reminders) : new Set<number>();
 
   return (
     <form class="form meal-schedule-form" aria-labelledby={titleId} onSubmit={submit} noValidate>
@@ -361,7 +405,7 @@ export function MealScheduleForm({ data, scheduleId, onSaved, onCancel }: MealSc
             </select>
           </div>
         )}
-        <div hidden={picking !== null}>
+        <div ref={searchRef} hidden={picking !== null}>
           <FoodSearch
             key={searchKey}
             data={data}
@@ -378,7 +422,7 @@ export function MealScheduleForm({ data, scheduleId, onSaved, onCancel }: MealSc
             {...(savedGrams[picking.ref] ? { gramsOverride: savedGrams[picking.ref] } : {})}
             onConfirm={(portion) => addCatalogPortion(picking, portion)}
             onSaveMeasureGrams={(measureId, grams) => saveMeasureGrams(picking, measureId, grams)}
-            onCancel={() => setPicking(null)}
+            onCancel={cancelPortion}
           />
         )}
         {items.length > 0 && (
@@ -412,7 +456,7 @@ export function MealScheduleForm({ data, scheduleId, onSaved, onCancel }: MealSc
         <ErrorText id={`${baseId}-itens-erro`} message={errors.items} />
       </fieldset>
 
-      <fieldset class="meal-schedule-form__reminders">
+      <fieldset ref={remindersRef} class="meal-schedule-form__reminders">
         <legend>Lembretes do Calendário</legend>
         <p class="field__hint">
           {`Até ${MAX_MEAL_REMINDERS} avisos silenciosos no evento do Calendário (.ics). 0 = na hora.`}
@@ -420,6 +464,7 @@ export function MealScheduleForm({ data, scheduleId, onSaved, onCancel }: MealSc
         {reminders.map((value, i) => {
           const n = i + 1;
           const id = `${baseId}-lembrete-${n}`;
+          const invalid = badReminders.has(i);
           return (
             <div key={n} class="nutrition__item-edit">
               <div class="field">
@@ -431,20 +476,27 @@ export function MealScheduleForm({ data, scheduleId, onSaved, onCancel }: MealSc
                   autoComplete="off"
                   value={value}
                   onInput={(e) => setReminder(i, (e.currentTarget as HTMLInputElement).value)}
+                  aria-invalid={invalid ? true : undefined}
+                  aria-describedby={invalid ? reminderErrorId : undefined}
                 />
               </div>
-              <button type="button" class="btn" onClick={() => update({ reminders: reminders.filter((_, j) => j !== i) })}>
+              <button type="button" class="btn" onClick={() => removeReminder(i)}>
                 {`Remover lembrete ${n}`}
               </button>
             </div>
           );
         })}
         {reminders.length < MAX_MEAL_REMINDERS && (
-          <button type="button" class="btn" onClick={() => update({ reminders: [...reminders, nextReminder(reminders)] })}>
+          <button
+            type="button"
+            class="btn"
+            data-add-reminder=""
+            onClick={() => update({ reminders: [...reminders, nextReminder(reminders)] })}
+          >
             Adicionar lembrete
           </button>
         )}
-        <ErrorText id={`${baseId}-lembretes-erro`} message={errors.reminders} />
+        <ErrorText id={reminderErrorId} message={errors.reminders} />
       </fieldset>
 
       <p class="muted" aria-live="polite">

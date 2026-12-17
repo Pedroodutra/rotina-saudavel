@@ -25,6 +25,10 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 | T-314 Execução na academia | aprovada | 2 | Reiniciar grava padrão da sessão |
 | T-323 Fila e conteúdo da notificação | aprovada | 2 | consolidação numa transação |
 | T-326 Evolução (domínio e dados) | aprovada | 2 | Epley e1rm-epley@1 ±10% |
+| T-316 Fim do treino (tela) | aprovada | 2 | prop `postWorkout` |
+| T-320 Horários das refeições (tela) | aprovada | 2 | ≤3 lembretes também no repositório |
+| T-324 Ponte página ↔ SW | aprovada | 2 | `rotina:open` com aba aberta; fallback em Água |
+| T-327 Evolução (tela) | aprovada | 2 | botão abaixo dos segmentos |
 
 ## Testes alterados depois do RED (decisões do maestro)
 
@@ -56,3 +60,10 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 - Corrigido: foco ao concluir o treino (painel "Você não fez" ou "Próxima sessão"), rótulo "Mudar o descanso" a partir da 2ª série, fuso validado na fila e descarte após 5 falhas, anúncio só da energia com atraso na porção.
 - Limitação conhecida (maestro manteve o teste da T-312): "Reiniciar" o cronômetro conta o descanso real a partir do reinício; o tempo antes do reinício não entra.
 - Re-revisão das correções da onda 4 entra na revisão da onda 5.
+
+## Para as ondas 6–8 (Sentinela, revisão da onda 5)
+
+- T-321: tirar SCAFFOLD de `day-summary-panel` e `meal-adjust`; refeição adiada com `dueAtUtc`; foco ao abrir e fechar `MealAdjust`.
+- T-325: `notificationSupport`, permissão só em toque, `showDayNotification`; iPhone (`no_actions`) mostra texto e atalho; 2 botões configuráveis (+250/+500); explicar os limites.
+- T-328: pesagem "sempre / semanal / nunca"; dias seguidos desligados por padrão; privacidade da notificação ligada por padrão; `.ics` das refeições com 3 lembretes e "exporte de novo"; "tentar de novo" se a fila falhar ao apagar tudo.
+- T-329: `startDayNotificationSync` ao abrir; `?abrir=agua` e mensagem `rotina:open` → Saúde/Água; `postWorkout` no `TrainingScreen`; `setupStatus` na mesma transação do `enableWithMeasures`; `ensureFullCatalog` ao abrir; `app*`/`today*` antigos verdes.

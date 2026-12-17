@@ -15,7 +15,8 @@ import { OPEN_TARGET_PARAM, type OpenTarget, type SwToPageMessage } from './noti
  * banco principal: um botão grava o evento na fila (IndexedDB separado), mostra a
  * notificação de novo com o total recalculado a partir de `notification.data` e
  * avisa as abas abertas, que consolidam a fila. Tocar no texto foca ou abre o app
- * em Água. Nada de rede.
+ * em Água (com uma aba aberta, manda `rotina:open` e foca). Botão desconhecido ou
+ * `data` inválido na nossa notificação ⇒ abre em Água também. Nada de rede.
  */
 
 export interface SwScope {
@@ -26,6 +27,7 @@ export interface SwScope {
 
 const EVENTS_QUEUED: SwToPageMessage = { type: 'rotina:events-queued' };
 const OPEN_WATER: OpenTarget = 'agua';
+const OPEN_WATER_MESSAGE: SwToPageMessage = { type: 'rotina:open', target: OPEN_WATER };
 
 let queue: EventQueueDB | undefined;
 
@@ -57,14 +59,20 @@ async function handleAction(scope: SwScope, state: DayNotificationState, action:
   const nowUtc = new Date().toISOString();
   // A fila primeiro: se mostrar a notificação falhar, o toque não se perde.
   await enqueueEvent(eventQueue(), toQueuedEvent(action, nowUtc, state.timeZoneId));
-  const { title, ...options } = buildDayNotification(applyNotificationAction(state, action, nowUtc), nowUtc);
-  await scope.registration.showNotification(title, options);
-  for (const client of await windowClients(scope)) client.postMessage(EVENTS_QUEUED);
+  try {
+    const { title, ...options } = buildDayNotification(applyNotificationAction(state, action, nowUtc), nowUtc);
+    await scope.registration.showNotification(title, options);
+  } finally {
+    // O evento já está na fila: as abas consolidam mesmo se a notificação não mudar.
+    for (const client of await windowClients(scope)) client.postMessage(EVENTS_QUEUED);
+  }
 }
 
 async function openWater(scope: SwScope): Promise<void> {
   const [open] = await windowClients(scope);
   if (open) {
+    // A aba vai para Água sozinha (a casca roteia, T-329); sem `navigate()`.
+    open.postMessage(OPEN_WATER_MESSAGE);
     await open.focus();
     return;
   }
@@ -82,6 +90,10 @@ export function handleNotificationClick(scope: SwScope, event: NotificationEvent
   }
   const action = decodeAction(event.action);
   const state: unknown = notification.data;
-  if (action === undefined || !isDayState(state)) return;
+  if (action === undefined || !isDayState(state)) {
+    // Botão que não reconhecemos ou estado corrompido: ao menos abre o app em Água.
+    event.waitUntil(openWater(scope));
+    return;
+  }
   event.waitUntil(handleAction(scope, state, action));
 }
