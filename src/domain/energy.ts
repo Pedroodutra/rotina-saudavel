@@ -73,9 +73,17 @@ export interface EnergyProfile {
   createdAtUtc: IsoUtc;
 }
 
+/** Corte 3 (H24): condição da pesagem. Só pesagens na mesma condição são comparadas. */
+export type WeightCondition = 'fasting' | 'post_workout' | 'other';
+
 export interface WeightLog {
   id: string;
   weightGrams: number;
+  /**
+   * Corte 3 (H24). Ausente = pesagem antiga, sem condição informada (grupo próprio).
+   * SCAFFOLD: substituir em T-315 (`validateWeightLog` ainda rejeita o campo).
+   */
+  condition?: WeightCondition;
   recordedAtUtc: IsoUtc;
   localDate: LocalDate;
   timeZoneId: TimeZoneId;

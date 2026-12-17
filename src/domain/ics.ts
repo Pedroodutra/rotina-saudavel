@@ -12,6 +12,12 @@ export interface IcsSource {
   plan: RecurrencePlan;
   /** Título real (ex.: nome do medicamento). Só usado se `showDetails` for true. */
   title: string;
+  /**
+   * Corte 3 (H22): vários VALARM no mesmo evento, em minutos antes (ex.: [15, 5, 0]).
+   * Ausente = um único VALARM com `IcsOptions.alarmMinutesBefore` (comportamento antigo).
+   * SCAFFOLD: substituir em T-317 (ainda ignorado por `buildIcs`).
+   */
+  alarmsMinutesBefore?: readonly number[];
 }
 
 export interface IcsOptions {

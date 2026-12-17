@@ -28,6 +28,7 @@ import {
 import { CALIBRATION_WINDOW_DAYS, calibrate, type CalibrationDay, type CalibrationResult } from '../../domain/energy-calibration';
 import { totalsByDate } from '../../domain/nutrition';
 import type { ExerciseDefinition, SetLog, TrainingPlan, WorkoutSession } from '../../domain/training/types';
+import type { MeasuresDraft } from '../../domain/setup';
 import type { ConsentRepository } from './consent-repo';
 
 const PROFILE_ID: ProfileRecord['id'] = 'singleton';
@@ -126,6 +127,20 @@ export class EnergyRepository {
       const updated = await this.db.profile.update(PROFILE_ID, { energyEnabled: true });
       if (updated === 0) throw new Error('Perfil inexistente: confirme a maioridade antes de ligar o Balanço.');
     });
+  }
+
+  /**
+   * H17 "Ligar o Balanço" no cadastro inicial: cifra medidas e peso ANTES (fora da
+   * transação) e depois grava consentimento + flag + perfil + peso numa única
+   * transação. Campos pulados ficam ausentes (`missing` mostra o que falta).
+   */
+  async enableWithMeasures(
+    _draft: MeasuresDraft,
+    _nowUtc: IsoUtc,
+    _timeZoneId: TimeZoneId,
+  ): Promise<void> {
+    // SCAFFOLD: substituir em T-307
+    throw new Error('não implementado');
   }
 
   /** Só esconde a área: pesos, medidas e consentimento continuam gravados. */

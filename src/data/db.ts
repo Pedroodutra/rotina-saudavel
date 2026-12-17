@@ -16,6 +16,11 @@ import type { CycleEntry } from '../domain/cycle';
 import type { ConsentRecord } from '../domain/consent';
 import type { XpEntry } from '../domain/xp';
 import type { EnergyProfile, WeightLog } from '../domain/energy';
+import type { MealDayStatus, MealSchedule } from '../domain/meal-schedule';
+import type { SetupStatus } from '../domain/setup';
+import type { WeighInPrompt } from '../domain/post-workout';
+import type { EvolutionPart } from '../domain/evolution';
+import type { TrainingCarryover } from '../domain/training/types';
 import { backfillTrainingXp } from './xp-backfill';
 
 /**
@@ -44,6 +49,28 @@ export interface ProfileRecord {
   energyEnabled?: boolean;
   lastIcsExportFingerprint?: string;
   lastBackupAtUtc?: IsoUtc;
+  // ---- corte 3: preferências opcionais (ausente = padrão; sem migração, como D15) ----
+  /** H17: 'pending' só em instalação nova (gravado ao passar do portão 18+). */
+  setupStatus?: SetupStatus;
+  /** H17: o cartão "Complete suas medidas" foi dispensado em Hoje. */
+  measuresCardDismissedAt?: IsoUtc;
+  /** H24: pergunta de pesagem no fim do treino (padrão 'every_workout'). */
+  weighInPrompt?: WeighInPrompt;
+  /** H23: contador de dias seguidos (padrão desligado). */
+  streakEnabled?: boolean;
+  /** H21/H22: notificação do dia. */
+  dayNotification?: DayNotificationPrefs;
+  /** H25: partes da Evolução escondidas pela pessoa. */
+  evolutionHidden?: EvolutionPart[];
+}
+
+/** Preferências da notificação do dia (H21/H22). */
+export interface DayNotificationPrefs {
+  enabled: boolean;
+  /** Os dois botões de quantidade (Android: no máximo 2). */
+  amountsMl: [number, number];
+  /** "Esconder detalhes na tela bloqueada" (padrão true): o texto vira só "Rotina". */
+  hideDetails: boolean;
 }
 
 export interface KeyRecord {
@@ -107,6 +134,39 @@ export interface NutritionDayRecord {
   markedAtUtc: string;
 }
 
+// ---- corte 3 (version 3) --------------------------------------------------
+
+/**
+ * Preferências por alimento (H16): recentes primeiro e o peso da medida ajustado
+ * pela pessoa ("o meu ovo tem 60 g"). `foodRef` = `taco:<id>` ou o id de um alimento próprio.
+ */
+export interface FoodPrefRecord {
+  foodRef: string;
+  lastUsedAtUtc: IsoUtc;
+  useCount: number;
+  /** Última medida escolhida (vira a padrão da próxima vez). */
+  lastMeasureId?: string;
+  /** Peso em gramas de UMA medida, por id da medida. */
+  measureGramsOverride?: Record<string, number>;
+}
+
+export type MealScheduleRecord = MealSchedule;
+export type MealDayStatusRecord = MealDayStatus;
+export type TrainingCarryoverRecord = TrainingCarryover;
+
+/**
+ * Schema da `version(3)` (corte 3): só tabelas novas, sem `upgrade` — os campos
+ * novos das tabelas antigas são opcionais. Verificado no andaime com fake-indexeddb
+ * (v2 → v3 mantém os dados; o índice único composto rejeita o segundo estado do mesmo dia).
+ * `&[scheduleId+localDate]`: um estado por refeição por dia (duplo toque não duplica).
+ */
+export const SCHEMA_V3 = {
+  foodPrefs: 'foodRef, lastUsedAtUtc',
+  mealSchedules: 'id, recurrencePlanId, archivedAt',
+  mealDayStatus: 'id, &[scheduleId+localDate], localDate',
+  trainingCarryovers: 'id, [planId+cycleStartAdvance], fromSessionId, status',
+} as const;
+
 export class RotinaDB extends Dexie {
   profile!: EntityTable<ProfileRecord, 'id'>;
   keys!: EntityTable<KeyRecord, 'id'>;
@@ -135,6 +195,11 @@ export class RotinaDB extends Dexie {
   weightLogs!: EntityTable<WeightLogRecord, 'id'>;
   energyProfiles!: EntityTable<EnergyProfileRecord, 'id'>;
   nutritionDays!: EntityTable<NutritionDayRecord, 'localDate'>;
+  // corte 3
+  foodPrefs!: EntityTable<FoodPrefRecord, 'foodRef'>;
+  mealSchedules!: EntityTable<MealScheduleRecord, 'id'>;
+  mealDayStatus!: EntityTable<MealDayStatusRecord, 'id'>;
+  trainingCarryovers!: EntityTable<TrainingCarryoverRecord, 'id'>;
 
   constructor(name = 'rotina-saudavel') {
     super(name);
@@ -178,6 +243,9 @@ export class RotinaDB extends Dexie {
       .upgrade(async (tx) => {
         await backfillTrainingXp(tx.table('workoutSessions'), tx.table('xpLedger'), new Date().toISOString());
       });
+    // Corte 3: `this.version(3).stores(SCHEMA_V3)` — sem upgrade (nada a converter).
+    // SCAFFOLD: substituir em T-302. Ainda NÃO registrada: o teste antigo
+    // `xp-migration.test.ts` fixa `db.verno === 2`; ligar a v3 depende da decisão D3-1.
   }
 }
 
@@ -225,3 +293,15 @@ export const CUT2_TABLES = [
 export const USER_DATA_TABLES = [...BACKUP_V1_TABLES, ...CUT2_TABLES] as const;
 
 export type UserDataTable = (typeof USER_DATA_TABLES)[number];
+
+/**
+ * Tabelas novas do corte 3. NÃO entram em `USER_DATA_TABLES`: testes antigos
+ * fixam o conjunto exato do payload do backup (D3-10 do plano do corte 3).
+ * O backup as escreve só quando têm registros e a importação aceita a ausência.
+ */
+export const CUT3_TABLES = ['foodPrefs', 'mealSchedules', 'mealDayStatus', 'trainingCarryovers'] as const;
+
+/** Todas as tabelas de dados da pessoa (backup e "apagar tudo" usam esta). */
+export const ALL_DATA_TABLES = [...USER_DATA_TABLES, ...CUT3_TABLES] as const;
+
+export type DataTable = (typeof ALL_DATA_TABLES)[number];

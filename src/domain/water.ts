@@ -22,7 +22,8 @@ export interface WaterSettings {
   quickAmountsMl: number[];
 }
 
-export type WaterLogSource = 'manual' | 'quick_add' | 'reminder';
+/** `notification`: botão da notificação (H21), consolidado da fila do service worker. */
+export type WaterLogSource = 'manual' | 'quick_add' | 'reminder' | 'notification';
 
 /** Fato: um registro de consumo feito pela pessoa. */
 export interface WaterLog {

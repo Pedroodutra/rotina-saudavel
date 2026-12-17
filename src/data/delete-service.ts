@@ -49,7 +49,11 @@ export class DeleteService {
       if (plan.xpModule) await this.db.xpLedger.where('module').equals(plan.xpModule).delete();
       if (plan.consent) {
         await this.db.consentRecords.where('scope').equals(plan.consent.scope).delete();
-        await this.db.profile.update(PROFILE_ID, { [plan.consent.flag]: false });
+        // Chave literal (e não computada): o tipo das chaves aninhadas do perfil não aceita `{ [string]: boolean }`.
+        await this.db.profile.update(
+          PROFILE_ID,
+          plan.consent.flag === 'cycleEnabled' ? { cycleEnabled: false } : { energyEnabled: false },
+        );
       }
     });
   }

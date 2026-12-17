@@ -1,4 +1,5 @@
 import type { IsoUtc, LocalDate, Weekday } from '../types';
+import type { EquipmentKind, MuscleGroup } from './muscle-groups';
 
 export type TrackingMode = 'weight_reps' | 'bodyweight_reps' | 'duration_seconds';
 
@@ -13,6 +14,13 @@ export interface ExerciseDefinition {
   loadIncrementGrams?: number;
   /** Segundos por repetição usados na estimativa de gasto (padrão 3). Opcional. */
   secondsPerRep?: number;
+  /**
+   * Corte 3 (H18/H19): grupamento normalizado. Ausente nos registros antigos;
+   * use `muscleGroupOf` (training/muscle-groups.ts), que mapeia `primaryGroup` legado.
+   */
+  muscleGroup?: MuscleGroup;
+  /** Corte 3 (H19): tipo de equipamento para o filtro. Ausente = use `equipmentKindOf`. */
+  equipmentKind?: EquipmentKind;
   /** true = veio do catálogo inicial; false = criado pela pessoa. */
   builtIn: boolean;
   archivedAt?: IsoUtc;
@@ -78,6 +86,12 @@ export interface SetLog {
   rir?: number;
   isWarmup: boolean;
   loggedAtUtc: IsoUtc;
+  /** Corte 3 (H20): descanso planejado depois desta série, em segundos. */
+  restPlannedSeconds?: number;
+  /** Corte 3 (H20): descanso efetivamente feito (pausas descontadas), em segundos. */
+  restActualSeconds?: number;
+  /** Corte 3 (H20): soma dos acréscimos "+30 s". */
+  restAddedSeconds?: number;
 }
 
 export interface WorkoutSession {
@@ -90,6 +104,29 @@ export interface WorkoutSession {
   status: 'in_progress' | 'completed' | 'skipped' | 'discarded';
   startedAtUtc: IsoUtc;
   endedAtUtc?: IsoUtc;
+  /** Corte 3 (H20): descanso escolhido na 1ª série; vira o padrão da sessão. */
+  sessionRestSeconds?: number;
+}
+
+/**
+ * Corte 3 (H20): exercício que ficou faltando e foi passado para outro treino do
+ * MESMO ciclo. Nunca volta para o treino de origem e não atravessa ciclos: ao
+ * começar um ciclo novo os pendentes deixam de aparecer, mas o registro fica.
+ */
+export interface TrainingCarryover {
+  id: string;
+  planId: string;
+  /** `advanceCount` do primeiro treino do ciclo (identifica o ciclo). */
+  cycleStartAdvance: number;
+  fromSessionId: string;
+  fromDayId: string;
+  toDayId: string;
+  exerciseId: string;
+  /** Cópia da prescrição de origem (séries, reps, descanso). */
+  planned: PlanExercise;
+  status: 'pending' | 'done';
+  createdAtUtc: IsoUtc;
+  doneAtUtc?: IsoUtc;
 }
 
 export interface RestTimer {

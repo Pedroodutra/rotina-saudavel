@@ -5,9 +5,12 @@ import { deviceTimeZone, utcToLocalDate } from '../../domain/time';
 import { TRAINING_COMPLETED_XP, XP_RULES_VERSION, trainingRewardKey } from '../../domain/xp';
 import { closeTrainingOccurrence, initialQueueState, nextTrainingOccurrence } from '../../domain/training/queue';
 import { validateSetLog } from '../../domain/training/sets';
+import type { RestClock } from '../../domain/training/rest';
 import type {
   ExerciseDefinition,
+  PlanExercise,
   RestTimer,
+  TrainingCarryover,
   SetLog,
   TrainingOccurrence,
   TrainingOutcome,
@@ -35,6 +38,16 @@ export class TrainingRepository {
       const missing = INITIAL_EXERCISES.filter((_, i) => existing[i] === undefined);
       if (missing.length > 0) await this.db.exercises.bulkAdd(missing.map((e) => ({ ...e })));
     });
+  }
+
+  /**
+   * H19: catálogo inicial + ampliado (`EXTENDED_EXERCISES`), pelo mesmo mecanismo
+   * de ids estáveis. `ensureCatalog` continua semeando só os 12 iniciais (testes
+   * antigos fixam isso); a casca chama esta ao abrir o app.
+   */
+  async ensureFullCatalog(): Promise<void> {
+    // SCAFFOLD: substituir em T-309
+    throw new Error('não implementado');
   }
 
   /** Todos os exercícios (inclui arquivados; a tela decide o que mostrar), por nome. */
@@ -243,6 +256,52 @@ export class TrainingRepository {
       .filter((t) => t.sessionId === sessionId)
       .first();
     return record ? { startedAtUtc: record.startedAtUtc, endsAtUtc: record.endsAtUtc } : undefined;
+  }
+
+  // ---- corte 3: execução na academia (H20) ----------------------------------
+
+  /**
+   * Descanso depois de uma série: grava o `RestClock` no registro de `restTimers`
+   * (campos novos opcionais) e, na 1ª série da sessão, `sessionRestSeconds`.
+   * Mantém `startedAtUtc`/`endsAtUtc` coerentes, porque `getRunningRestTimer` (antigo) os lê.
+   */
+  async startRestAfterSet(_sessionId: string, _setLogId: string, _clock: RestClock, _setAsSessionDefault: boolean): Promise<void> {
+    // SCAFFOLD: substituir em T-313
+    throw new Error('não implementado');
+  }
+
+  /** Pausar, retomar, "+30 s" ou reiniciar: grava o novo estado do relógio em andamento. */
+  async updateRunningRest(_sessionId: string, _clock: RestClock): Promise<void> {
+    // SCAFFOLD: substituir em T-313
+    throw new Error('não implementado');
+  }
+
+  /** Relógio em andamento da sessão (com pausas e acréscimos), se houver. */
+  async getRunningRestClock(_sessionId: string): Promise<RestClock | undefined> {
+    // SCAFFOLD: substituir em T-313
+    throw new Error('não implementado');
+  }
+
+  /** Encerra o descanso e grava planejado/real/acréscimos na série que o originou. */
+  async finishRest(_sessionId: string, _nowUtc: IsoUtc): Promise<void> {
+    // SCAFFOLD: substituir em T-313
+    throw new Error('não implementado');
+  }
+
+  /** "Passar para outro treino deste ciclo": grava as escolhas (ignora "não passar"). */
+  async saveCarryovers(
+    _fromSessionId: string,
+    _choices: ReadonlyArray<{ exercise: PlanExercise; toDayId: string }>,
+    _nowUtc: IsoUtc,
+  ): Promise<TrainingCarryover[]> {
+    // SCAFFOLD: substituir em T-313
+    throw new Error('não implementado');
+  }
+
+  /** Extras pendentes da ocorrência (só do ciclo atual). */
+  async extrasFor(_occurrence: TrainingOccurrence): Promise<TrainingCarryover[]> {
+    // SCAFFOLD: substituir em T-313
+    throw new Error('não implementado');
   }
 
   private async inProgressSessionFor(occurrenceKey: string): Promise<WorkoutSession | undefined> {
