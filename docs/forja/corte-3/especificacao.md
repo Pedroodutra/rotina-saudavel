@@ -89,12 +89,8 @@ Aceite: Dado a notificação ligada com total de 1.250 ml, quando toco "+250 ml"
 - Por isso a troca água → refeição acontece quando o app é aberto ou quando um botão da notificação é tocado. O texto deixa claro: "atualizado às 11:50".
 - Tela de bloqueio: a notificação aparece lá se o Android estiver configurado para mostrar notificações na tela bloqueada. O app explica o caminho em Ajustes e oferece a opção "esconder detalhes na tela bloqueada" (mostra só "Rotina", sem quantidades), ligada por padrão para proteger a privacidade.
 
-- Cada refeição e remédio escolhe como avisar: **Aviso discreto** (padrão, pelo Calendário) ou **Alarme que toca** (pelo Relógio, com soneca).
-  - Aviso discreto: ao cadastrar o horário, o app já cria 3 lembretes no mesmo evento (padrão: 15 min antes, 5 min antes e na hora; ajustáveis). O Calendário mostra notificações silenciosas na hora certa, offline e na tela bloqueada, sem tocar.
-  - O app não consegue desligar um alarme do Relógio sozinho antes de tocar (ficaria dormindo e sem servidor), por isso o aviso discreto vem do Calendário e não de um alarme desativado.
-  - Alarme: um toque em "Criar alarme" abre o relógio do celular já com a hora (ex.: 12:15) e o nome ("Almoço em 15 min"). No Android usa o mesmo link de alarme dos Remédios; no iPhone, o Atalho "Rotina Criar Alarme". Os dias da semana são marcados no próprio relógio, porque o link não consegue enviá-los.
-  - Calendário: o `.ics` com repetição por dias da semana, como hoje.
-  - "Criar todos os alarmes do dia" percorre a lista, um alarme por vez, e marca no app quais já foram criados.
+- Avisos das refeições: só pelo Calendário (decisão do Pedro). Ao cadastrar o horário, o app já cria no mesmo evento 3 lembretes silenciosos (padrão: 15 min antes, 5 min antes e na hora; ajustáveis). Aparecem na hora certa, offline e na tela bloqueada, sem tocar.
+- O app não consegue desligar sozinho um alarme do Relógio (fechado ele fica dormindo e não há servidor), por isso não se usa alarme para as refeições. O alarme dos Remédios (corte 1) continua como está.
 
 Aceite: Dado almoço cadastrado às 12:30 e aviso de 15 min, quando abro o app às 12:16, então a notificação passa a mostrar "Almoço às 12:30" com "Já comi" e "Mais tarde"; e o `.ics` exportado tem lembretes às 12:15, 12:25 e 12:30.
 
