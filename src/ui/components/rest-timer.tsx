@@ -35,6 +35,11 @@ interface RestTimerProps {
   clock: RestClock;
   /** Sem controles: só mostra (timer antigo, sem relógio gravado). */
   controls?: RestTimerControls;
+  /**
+   * Descanso da 1ª série da sessão (o padrão da sessão ainda está sendo escolhido):
+   * o campo pergunta "Quanto tempo descansar?". Nas seguintes, "Mudar o descanso".
+   */
+  firstOfSession?: boolean;
 }
 
 /**
@@ -43,7 +48,7 @@ interface RestTimerProps {
  * O `timer` não é anunciado a cada segundo (aria-live implícito "off"); só a
  * mudança de estado (pausado, concluído) vai para a região de status.
  */
-export function RestTimer({ clock, controls }: RestTimerProps) {
+export function RestTimer({ clock, controls, firstOfSession = true }: RestTimerProps) {
   const baseId = useId();
   const [remaining, setRemaining] = useState(() => remainingNow(clock));
   const [value, setValue] = useState(String(clock.plannedSeconds));
@@ -109,7 +114,7 @@ export function RestTimer({ clock, controls }: RestTimerProps) {
           </div>
           <form class="rest-timer__restart" onSubmit={restart} noValidate>
             <label class="field" for={`${baseId}-valor`}>
-              <span>Quanto tempo descansar? (segundos)</span>
+              <span>{firstOfSession ? 'Quanto tempo descansar? (segundos)' : 'Mudar o descanso (segundos)'}</span>
               <input
                 id={`${baseId}-valor`}
                 type="number"

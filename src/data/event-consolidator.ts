@@ -1,7 +1,7 @@
 import { POSTPONE_NOTIFICATION_MINUTES } from '../domain/meal-schedule';
 import { utcToLocalDate } from '../domain/time';
 import type { RotinaDB } from './db';
-import { eventOccurrenceKey, type EventQueueDB, type QueuedEvent } from './event-queue';
+import { eventOccurrenceKey, MAX_EVENT_ATTEMPTS, type EventQueueDB, type QueuedEvent } from './event-queue';
 import { MealScheduleRepository } from './repositories/meal-schedule-repo';
 import { WaterRepository } from './repositories/water-repo';
 
@@ -30,7 +30,8 @@ export class EventConsolidator {
   /**
    * `_nowUtc` fica na assinatura por simetria com o resto da camada; cada
    * evento usa o instante e o fuso do toque. Um evento que falha continua na
-   * fila (os outros seguem), e a primeira falha é relançada no fim.
+   * fila (os outros seguem) com `attempts` + 1; na falha número
+   * `MAX_EVENT_ATTEMPTS` ele é descartado. A primeira falha é relançada no fim.
    */
   async consolidate(_nowUtc: string): Promise<number> {
     const events = await this.queue.events.orderBy('occurredAtUtc').toArray();
@@ -42,10 +43,22 @@ export class EventConsolidator {
         await this.queue.events.delete(event.id);
       } catch (error) {
         firstError ??= error;
+        await this.recordFailure(event);
       }
     }
     if (firstError !== undefined) throw firstError;
     return applied;
+  }
+
+  /** Conta a falha no próprio registro da fila; na última tentativa, descarta o evento. */
+  private async recordFailure(event: QueuedEvent): Promise<void> {
+    const attempts = (event.attempts ?? 0) + 1;
+    try {
+      if (attempts >= MAX_EVENT_ATTEMPTS) await this.queue.events.delete(event.id);
+      else await this.queue.events.update(event.id, { attempts });
+    } catch {
+      // A fila também falhou: o evento fica como estava e volta na próxima consolidação.
+    }
   }
 
   /** Grava um evento; `false` quando ele já tinha sido aplicado (ou não tem mais efeito). */

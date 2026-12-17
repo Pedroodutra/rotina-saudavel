@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
+import { assertTimeZone } from '../domain/time';
 import type { IsoUtc, TimeZoneId } from '../domain/types';
 
 /**
@@ -13,10 +14,21 @@ import type { IsoUtc, TimeZoneId } from '../domain/types';
  */
 export const EVENT_QUEUE_DB_NAME = 'rotina-saudavel-eventos';
 
+/** Campos comuns. `attempts` conta as consolidações que falharam (ausente = nenhuma). */
+interface QueuedEventBase {
+  id: string;
+  occurredAtUtc: IsoUtc;
+  timeZoneId: TimeZoneId;
+  attempts?: number;
+}
+
 export type QueuedEvent =
-  | { id: string; type: 'water'; amountMl: number; occurredAtUtc: IsoUtc; timeZoneId: TimeZoneId }
-  | { id: string; type: 'meal_eaten'; scheduleId: string; occurredAtUtc: IsoUtc; timeZoneId: TimeZoneId }
-  | { id: string; type: 'meal_later'; scheduleId: string; occurredAtUtc: IsoUtc; timeZoneId: TimeZoneId };
+  | (QueuedEventBase & { type: 'water'; amountMl: number })
+  | (QueuedEventBase & { type: 'meal_eaten'; scheduleId: string })
+  | (QueuedEventBase & { type: 'meal_later'; scheduleId: string });
+
+/** Um evento que falha esse número de vezes é descartado da fila (não trava as consolidações seguintes). */
+export const MAX_EVENT_ATTEMPTS = 5;
 
 export class EventQueueDB extends Dexie {
   events!: EntityTable<QueuedEvent, 'id'>;
@@ -43,6 +55,11 @@ function validateEvent(event: QueuedEvent): string[] {
     errors.push('O evento de refeição precisa do id do horário.');
   }
   if (Number.isNaN(Date.parse(event.occurredAtUtc))) errors.push('Instante do evento inválido.');
+  try {
+    assertTimeZone(event.timeZoneId);
+  } catch {
+    errors.push('Fuso do evento inválido.');
+  }
   return errors;
 }
 

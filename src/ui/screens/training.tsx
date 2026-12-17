@@ -307,13 +307,15 @@ export function TrainingScreen({ data }: ScreenProps) {
     if (await act(action)) {
       setPending(null);
       setCarryover(prompt);
+      // Com faltantes, o painel "Você não fez…" leva o foco para o próprio título.
+      if (!prompt) nextTitleRef.current?.focus();
     }
   }
 
   async function saveCarryover(choices: ReadonlyArray<{ exercise: PlanExercise; toDayId: string }>): Promise<void> {
     if (!carryover) return;
     if (choices.length === 0) {
-      setCarryover(null);
+      closeCarryover();
       return;
     }
     const { sessionId } = carryover;
@@ -321,7 +323,13 @@ export function TrainingScreen({ data }: ScreenProps) {
       () => data.training.saveCarryovers(sessionId, choices, new Date().toISOString()),
       'Não foi possível passar os exercícios. Tente de novo.',
     );
-    if (saved) setCarryover(null);
+    if (saved) closeCarryover();
+  }
+
+  /** O painel sai da tela: o foco vai para a próxima sessão (antes de o painel sumir). */
+  function closeCarryover(): void {
+    nextTitleRef.current?.focus();
+    setCarryover(null);
   }
 
   /**
@@ -443,7 +451,7 @@ export function TrainingScreen({ data }: ScreenProps) {
         <section aria-labelledby="sessao-titulo" class="training__session">
           <h2 id="sessao-titulo">Sessão: {session.dayLabelSnapshot}</h2>
           {clock ? (
-            <RestTimer clock={clock} {...(restControls ? { controls: restControls } : {})} />
+            <RestTimer clock={clock} firstOfSession={sessionSets.length <= 1} {...(restControls ? { controls: restControls } : {})} />
           ) : (
             timer && <RestTimer clock={clockOfTimer(timer)} />
           )}

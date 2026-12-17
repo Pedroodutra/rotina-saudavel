@@ -26,6 +26,9 @@ const MILLILITERS = 'ml';
 /** Peso máximo de uma medida caseira (o mesmo teto da quantidade consumida). */
 const MAX_MEASURE_GRAMS = 10_000;
 
+/** Espera depois da última tecla antes de anunciar a energia (não anuncia cada dígito). */
+export const ENERGY_ANNOUNCE_DELAY_MS = 600;
+
 const gramsFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 
 function initialUnit(food: CatalogFood): string {
@@ -96,6 +99,14 @@ export function PortionPicker({ food, gramsOverride, onConfirm, onSaveMeasureGra
   const portion = toPortion(unit, quantityMilli, measureGrams);
   const gramsMilli = portion ? portionToGramsMilli(food, portion) : undefined;
   const nutrients = portion ? portionNutrients(food, portion) : undefined;
+
+  /** Só a linha de energia vai para o leitor de tela, um pouco depois da última mudança. */
+  const energyLine = nutrients ? `Energia: ${formatKcal(nutrients.energyMilliKcal)}` : '';
+  const [announcedEnergy, setAnnouncedEnergy] = useState('');
+  useEffect(() => {
+    const id = setTimeout(() => setAnnouncedEnergy(energyLine), ENERGY_ANNOUNCE_DELAY_MS);
+    return () => clearTimeout(id);
+  }, [energyLine]);
 
   const ids = { unit: 'porcao-unidade', quantity: 'porcao-quantidade', weight: 'porcao-peso', title: 'porcao-titulo' };
 
@@ -220,7 +231,10 @@ export function PortionPicker({ food, gramsOverride, onConfirm, onSaveMeasureGra
         </div>
       )}
 
-      <div class="portion-picker__values" aria-live="polite">
+      <p class="visually-hidden" aria-live="polite" aria-atomic="true">
+        {announcedEnergy}
+      </p>
+      <div class="portion-picker__values">
         {nutrients && gramsMilli !== undefined ? (
           <>
             <p class="portion-picker__grams">

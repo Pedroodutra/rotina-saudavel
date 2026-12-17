@@ -1,4 +1,4 @@
-import { useId, useState } from 'preact/hooks';
+import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import type { PlanExercise, TrainingDay } from '../../domain/training/types';
 
 interface CarryoverPanelProps {
@@ -19,11 +19,17 @@ function targetsFor(exercise: PlanExercise, targets: readonly TrainingDay[]): Tr
 
 /**
  * "Você não fez: X, Y. Quer passar para outro treino deste ciclo?" (H20).
- * Região (não diálogo), depois de concluir; "não passar" é o padrão.
+ * Região (não diálogo), depois de concluir; "não passar" é o padrão. Ao aparecer,
+ * o foco vai para o título (o botão "Confirmar" do diálogo acabou de sair da tela).
  */
 export function CarryoverPanel({ missing, targets, onSave }: CarryoverPanelProps) {
   const baseId = useId();
   const [choices, setChoices] = useState<Record<number, string>>({});
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    titleRef.current?.focus();
+  }, []);
   const names = missing.map((m) => m.name).join(', ');
   const options = missing.map((m) => targetsFor(m.exercise, targets));
   const anyTarget = options.some((o) => o.length > 0);
@@ -40,7 +46,7 @@ export function CarryoverPanel({ missing, targets, onSave }: CarryoverPanelProps
 
   return (
     <section class="card carryover" aria-labelledby={`${baseId}-titulo`}>
-      <h2 id={`${baseId}-titulo`} class="carryover__title">
+      <h2 id={`${baseId}-titulo`} class="carryover__title" tabIndex={-1} ref={titleRef}>
         Você não fez: {names}
       </h2>
       {anyTarget ? (

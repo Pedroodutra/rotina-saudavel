@@ -21,10 +21,10 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 | T-311 Assistente (tela) | aprovada | 2 | limites 1–20 séries, 1–100 reps, 1–600 s |
 | T-315 Pesagem com condição | aprovada | 2 | teto do descanso; `dataNeeds` só com comparáveis |
 | T-319 Resumo do dia | aprovada | 2 | remédio respondido sai de "Faltam" |
-| T-306 Busca de alimentos e porção | GREEN | — | lista "Alimentos recentes" |
-| T-314 Execução na academia | GREEN | — | Reiniciar grava padrão da sessão |
-| T-323 Fila e conteúdo da notificação | GREEN | — | consolidação numa transação |
-| T-326 Evolução (domínio e dados) | GREEN | — | Epley e1rm-epley@1 ±10% |
+| T-306 Busca de alimentos e porção | aprovada | 2 | lista "Alimentos recentes" |
+| T-314 Execução na academia | aprovada | 2 | Reiniciar grava padrão da sessão |
+| T-323 Fila e conteúdo da notificação | aprovada | 2 | consolidação numa transação |
+| T-326 Evolução (domínio e dados) | aprovada | 2 | Epley e1rm-epley@1 ±10% |
 
 ## Testes alterados depois do RED (decisões do maestro)
 
@@ -50,3 +50,9 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 - Descanso mínimo do assistente é 1 s (bi-set com 0 s não é possível); rever se o Pedro pedir.
 - Duas pesagens no mesmo dia em condições diferentes: só a última entra na calibração.
 - `energy.ts:413`: descanso planejado do exercício NaN sem campos na série ainda vira NaN.
+
+## Onda 4: revisão
+
+- Corrigido: foco ao concluir o treino (painel "Você não fez" ou "Próxima sessão"), rótulo "Mudar o descanso" a partir da 2ª série, fuso validado na fila e descarte após 5 falhas, anúncio só da energia com atraso na porção.
+- Limitação conhecida (maestro manteve o teste da T-312): "Reiniciar" o cronômetro conta o descanso real a partir do reinício; o tempo antes do reinício não entra.
+- Re-revisão das correções da onda 4 entra na revisão da onda 5.
