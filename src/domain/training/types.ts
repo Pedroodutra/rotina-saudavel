@@ -11,6 +11,8 @@ export interface ExerciseDefinition {
   trackingMode: TrackingMode;
   /** Menor incremento de carga em gramas (só `weight_reps`). */
   loadIncrementGrams?: number;
+  /** Segundos por repetição usados na estimativa de gasto (padrão 3). Opcional. */
+  secondsPerRep?: number;
   /** true = veio do catálogo inicial; false = criado pela pessoa. */
   builtIn: boolean;
   archivedAt?: IsoUtc;

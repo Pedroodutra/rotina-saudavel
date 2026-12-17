@@ -17,8 +17,11 @@ export type TimeZoneId = string;
 /** 0 = domingo … 6 = sábado (mesma convenção de `Date#getDay`). */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
-/** Módulos deste corte. Dieta, Foco e Ciclo ficam para o próximo. */
+/** Módulos com recorrência (lembretes). Continua só com estes três no corte 2. */
 export type ModuleType = 'water' | 'medication' | 'training';
+
+/** Módulos que podem ser excluídos isoladamente em Ajustes (H9 + H14). */
+export type DataModule = ModuleType | 'nutrition' | 'focus' | 'cycle' | 'energy';
 
 /** Resultado de validação sem exceção: a UI mostra `errors` ao lado do campo. */
 export type ValidationResult = { ok: true } | { ok: false; errors: string[] };

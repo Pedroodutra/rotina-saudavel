@@ -3,7 +3,11 @@ import type { DataLayer } from '../data';
 import { ADULT_NOTICE_VERSION } from '../data/repositories/profile-repo';
 import { UpdateBanner } from './components/update-banner';
 import { OnboardingScreen } from './screens/onboarding';
+import { FocusScreen } from './screens/focus';
+import { HealthHub, type HealthSegment } from './screens/health-hub';
+import { ProfileHub, type ProfileSegment } from './screens/profile-hub';
 import { TodayScreen } from './screens/today';
+import { TrainingScreen } from './screens/training';
 import { TABS, type TabId } from './tabs';
 
 interface AppProps {
@@ -24,6 +28,9 @@ export function App({ data, updateAvailable = false, onApplyUpdate }: AppProps) 
   const [phase, setPhase] = useState<Phase>('loading');
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<TabId>('today');
+  // Segmento de cada hub, lembrado em memória enquanto o app está aberto (não é gravado).
+  const [healthSegment, setHealthSegment] = useState<HealthSegment>('water');
+  const [profileSegment, setProfileSegment] = useState<ProfileSegment>('level');
 
   useEffect(() => {
     let active = true;
@@ -71,19 +78,17 @@ export function App({ data, updateAvailable = false, onApplyUpdate }: AppProps) 
     );
   }
 
-  const current = TABS.find((t) => t.id === tab) ?? TABS[0];
-  if (!current) return null;
-  const { Screen } = current;
-
   return (
     <div class="app">
       {banner}
       <main class="screen">
-        {current.id === 'today' ? (
-          <TodayScreen data={data} onOpenTraining={() => setTab('training')} />
-        ) : (
-          <Screen key={current.id} data={data} />
+        {tab === 'today' && (
+          <TodayScreen data={data} onOpenTraining={() => setTab('training')} onOpenFocus={() => setTab('focus')} />
         )}
+        {tab === 'training' && <TrainingScreen data={data} />}
+        {tab === 'health' && <HealthHub data={data} value={healthSegment} onChange={setHealthSegment} />}
+        {tab === 'focus' && <FocusScreen data={data} />}
+        {tab === 'profile' && <ProfileHub data={data} value={profileSegment} onChange={setProfileSegment} />}
       </main>
       <nav class="tabbar" aria-label="Seções">
         {TABS.map((t) => (

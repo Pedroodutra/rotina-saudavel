@@ -1,0 +1,8 @@
+/* Tela de Ciclo (T-112). Reaproveita health.css (form, field, weekdays) e nutrition.css (field__error). */
+.cycle__legend { font-weight: 600; padding: 0; }
+.cycle__option { justify-self: start; }
+.cycle__notes {
+  width: 100%; min-height: 88px; padding: 8px 12px; border-radius: var(--raio);
+  border: 1px solid var(--cor-borda); background: var(--cor-fundo); font: inherit; resize: vertical;
+}
+.cycle__entry-notes { white-space: pre-wrap; overflow-wrap: anywhere; }

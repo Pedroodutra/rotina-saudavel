@@ -26,3 +26,8 @@
   .btn--danger { background: #ff9b9b; border-color: #ff9b9b; color: #1a0a0a; }
   .settings-confirm { border-color: #ff9b9b; }
 }
+/* Diálogo de consentimento dos módulos opcionais (T-114). */
+.consent-dialog__backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / 45%); }
+.consent-dialog { width: min(100%, 32rem); max-height: calc(100vh - 32px); overflow-y: auto; display: grid; gap: 12px; padding: 18px 20px; border-radius: var(--raio); border: 1px solid var(--cor-borda); background: var(--cor-fundo); color: var(--cor-texto); }
+.consent-dialog__title { font-size: 1.125rem; margin: 0; }
+.consent-dialog__version { font-size: 0.875rem; }

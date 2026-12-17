@@ -1,6 +1,8 @@
 import Dexie from 'dexie';
 import type { RotinaDB } from '../db';
 import type { IsoUtc, LocalDate } from '../../domain/types';
+import { deviceTimeZone, utcToLocalDate } from '../../domain/time';
+import { TRAINING_COMPLETED_XP, XP_RULES_VERSION, trainingRewardKey } from '../../domain/xp';
 import { closeTrainingOccurrence, initialQueueState, nextTrainingOccurrence } from '../../domain/training/queue';
 import { validateSetLog } from '../../domain/training/sets';
 import type {
@@ -13,9 +15,14 @@ import type {
   WorkoutSession,
 } from '../../domain/training/types';
 import { INITIAL_EXERCISES } from '../seed/exercises';
+import { XpRepository } from './xp-repo';
 
 export class TrainingRepository {
-  constructor(private readonly db: RotinaDB) {}
+  private readonly xp: XpRepository;
+
+  constructor(private readonly db: RotinaDB) {
+    this.xp = new XpRepository(db);
+  }
 
   /**
    * Insere os exercícios do catálogo inicial (src/data/seed/exercises.ts) que ainda
@@ -117,37 +124,79 @@ export class TrainingRepository {
   }
 
   /**
-   * Conclui ou pula: fecha a sessão e avança a fila numa única transação.
-   * Repetir com a mesma `occurrenceKey` não avança de novo.
+   * Conclui ou pula: fecha a sessão, avança a fila e (só se concluída) lança os
+   * 40 XP numa única transação — tudo ou nada (H13, D4).
+   * Repetir com a mesma `occurrenceKey` não avança de novo nem duplica o XP.
    */
   async closeOccurrence(occurrenceKey: string, outcome: TrainingOutcome, nowUtc: IsoUtc): Promise<void> {
     const { db } = this;
-    await db.transaction('rw', db.trainingPlans, db.trainingQueue, db.workoutSessions, async () => {
-      const plan = await this.getActivePlan();
-      if (!plan) return;
-      const state = (await db.trainingQueue.get(plan.id)) ?? initialQueueState(plan);
-      const advanced = closeTrainingOccurrence(plan, state, occurrenceKey, outcome);
-      // Chave antiga, de outro plano ou já fechada (duplo toque): o domínio não avança.
-      const day = plan.days[state.nextDayIndex % plan.days.length];
-      if (advanced === state || !day) return;
+    await db.transaction(
+      'rw',
+      [db.trainingPlans, db.trainingQueue, db.workoutSessions, db.xpLedger, db.profile],
+      async () => {
+        const plan = await this.getActivePlan();
+        if (!plan) return;
+        const state = (await db.trainingQueue.get(plan.id)) ?? initialQueueState(plan);
+        const advanced = closeTrainingOccurrence(plan, state, occurrenceKey, outcome);
+        // Chave antiga, de outro plano ou já fechada (duplo toque): o domínio não avança.
+        const day = plan.days[state.nextDayIndex % plan.days.length];
+        if (advanced === state || !day) return;
 
-      const session = await this.inProgressSessionFor(occurrenceKey);
-      if (session) {
-        await db.workoutSessions.update(session.id, { status: outcome, endedAtUtc: nowUtc });
-      } else {
-        await db.workoutSessions.add({
-          id: crypto.randomUUID(),
-          planId: plan.id,
-          planRevisionSnapshot: plan.revision,
-          dayId: day.id,
-          dayLabelSnapshot: day.label,
-          occurrenceKey,
-          status: outcome,
-          startedAtUtc: nowUtc,
-          endedAtUtc: nowUtc,
-        });
-      }
-      await db.trainingQueue.put(advanced);
+        const session = await this.inProgressSessionFor(occurrenceKey);
+        let sessionId: string;
+        if (session) {
+          sessionId = session.id;
+          await db.workoutSessions.update(session.id, { status: outcome, endedAtUtc: nowUtc });
+        } else {
+          sessionId = crypto.randomUUID();
+          await db.workoutSessions.add({
+            id: sessionId,
+            planId: plan.id,
+            planRevisionSnapshot: plan.revision,
+            dayId: day.id,
+            dayLabelSnapshot: day.label,
+            occurrenceKey,
+            status: outcome,
+            startedAtUtc: nowUtc,
+            endedAtUtc: nowUtc,
+          });
+        }
+        await db.trainingQueue.put(advanced);
+
+        if (outcome === 'completed') {
+          const timeZoneId = (await db.profile.get('singleton'))?.timeZoneId ?? deviceTimeZone();
+          await this.xp.award(
+            {
+              rewardKey: trainingRewardKey(occurrenceKey),
+              module: 'training',
+              activityRefId: plan.id,
+              sourceRef: sessionId,
+              localDate: utcToLocalDate(nowUtc, timeZoneId),
+              xpAmount: TRAINING_COMPLETED_XP,
+              ruleId: XP_RULES_VERSION,
+            },
+            nowUtc,
+          );
+        }
+      },
+    );
+  }
+
+  /**
+   * Exclui a sessão (com as séries e timers dela) e, se ela foi a premiada, estorna
+   * o XP — na mesma transação (H13). Excluir de novo não faz nada.
+   */
+  async deleteSession(sessionId: string, nowUtc: IsoUtc): Promise<void> {
+    const { db } = this;
+    await db.transaction('rw', [db.workoutSessions, db.setLogs, db.restTimers, db.xpLedger], async () => {
+      const session = await db.workoutSessions.get(sessionId);
+      if (!session) return;
+      const rewardKey = trainingRewardKey(session.occurrenceKey);
+      const award = await db.xpLedger.where('awardKey').equals(rewardKey).first();
+      if (award?.sourceRef === sessionId) await this.xp.reverse(rewardKey, nowUtc);
+      await db.setLogs.where('sessionId').equals(sessionId).delete();
+      await db.restTimers.where('sessionId').equals(sessionId).delete();
+      await db.workoutSessions.delete(sessionId);
     });
   }
 

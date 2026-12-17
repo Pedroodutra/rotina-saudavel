@@ -1,0 +1,9 @@
+/* Tela de Nível (T-112). Reaproveita os tokens de styles.css.
+ * A borda da trilha usa --cor-texto-suave: ≥ 3:1 sobre --cor-superficie (card) no claro e no escuro
+ * (--cor-borda fica em ~1,3:1 e não delimita a barra para quem enxerga pouco contraste). */
+.level { display: grid; gap: 8px; margin: 16px 0; }
+.level__number { margin: 0; font-size: 1.75rem; font-weight: 700; }
+.level__total { margin: 0; font-weight: 600; }
+.level__bar { height: 16px; border-radius: 999px; background: var(--cor-fundo); border: 1px solid var(--cor-texto-suave); overflow: hidden; }
+.level__fill { height: 100%; background: var(--cor-primaria); }
+.level__remaining { margin: 0; color: var(--cor-texto-suave); }
