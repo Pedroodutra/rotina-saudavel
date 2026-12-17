@@ -81,11 +81,55 @@ Aceite: Dado o descanso padrão de 1:30, quando toco "+30 s", então o cronômet
 
 Aceite: Dado a notificação ligada com total de 1.250 ml, quando toco "+250 ml" sem abrir o app, então a água do dia passa a 1.500 ml no app e a notificação mostra 1.500.
 
+## H22. Notificação que acompanha o dia (água e refeições)
+
+- A notificação de H21 alterna o conteúdo conforme o que vem a seguir no dia. Fora de janelas de refeição mostra a água. Quando uma refeição cadastrada está a até 15 minutos, mostra "Almoço às 12:30" com os botões "Já comi" e "Mais tarde" (adiar 30 min).
+- O tom é sempre singelo: sem som, sem vibração e sem repetir, a não ser nos avisos de horário abaixo.
+- Avisos de horário (15, 10 ou 5 minutos antes, a pessoa escolhe um): vêm pelo alarme do Calendário (`.ics`, já existente), porque com o app fechado e sem servidor uma PWA não consegue disparar notificação em hora marcada. A API que faria isso no Chrome (Notification Triggers) foi abandonada.
+- Por isso a troca água → refeição acontece quando o app é aberto ou quando um botão da notificação é tocado. O texto deixa claro: "atualizado às 11:50".
+- Tela de bloqueio: a notificação aparece lá se o Android estiver configurado para mostrar notificações na tela bloqueada. O app explica o caminho em Ajustes e oferece a opção "esconder detalhes na tela bloqueada" (mostra só "Rotina", sem quantidades), ligada por padrão para proteger a privacidade.
+
+Aceite: Dado almoço cadastrado às 12:30 e aviso de 15 min, quando abro o app às 12:16, então a notificação passa a mostrar "Almoço às 12:30" com "Já comi" e "Mais tarde"; e o `.ics` exportado tem um alarme às 12:15.
+
+## H23. Resumo do dia (o que falta hoje)
+
+- No topo da aba Hoje, um painel "Hoje" lista o que está pendente e o que já foi feito: água (1.250/2.000 ml), refeições (2 de 4), remédios (1 de 2), treino (A pendente). Tocar num item leva à tela dele.
+- A notificação usa o mesmo resumo quando não há refeição próxima: "Faltam: 750 ml de água · jantar · treino A".
+- Dias seguidos: contador opcional ("12 dias com o dia registrado"), desligado por padrão. Um dia sem registro nunca zera nem gera mensagem de culpa; o contador só mostra a sequência atual e a melhor.
+- Durante o treino, as refeições do horário podem ser ajustadas sem sair da execução:
+  - "Deixar para depois": adia a refeição para o fim do treino (ou +30/+60 min).
+  - "Juntar com a próxima": soma os itens planejados das duas refeições numa só, e o registro guarda que foram juntadas.
+
+Aceite: Dado treino A em andamento às 12:20 e almoço às 12:30, quando toco "Deixar para depois", então o almoço passa para o horário do fim do treino e o painel mostra "Almoço · depois do treino". Dado lanche e jantar planejados, quando toco "Juntar com a próxima" no lanche, então resta uma refeição "Jantar (com lanche)" com os itens das duas.
+
+## H24. Fim do treino: água e pesagem
+
+- Ao concluir o treino, uma tela curta pergunta, ambas com "Pular":
+  1. "Quanto de água você bebeu no treino?" com atalhos 250 ml, 500 ml, 750 ml, 1 L e campo livre. Soma na água do dia.
+  2. "Você se pesou hoje?" com campo de peso e uma escolha simples de condição: "em jejum", "depois do treino", "outro horário". A condição fica guardada porque o peso varia com hidratação e horário.
+- As pesagens entram no mesmo registro de peso que calibra o Balanço (corte 2). Só pesagens na mesma condição são comparadas entre si na calibração, para a margem não encolher com dados inconsistentes (ligado a D-E5).
+- A pergunta de pesagem pode ser desligada em Ajustes ou limitada a "uma vez por semana".
+
+Aceite: Dado água do dia 1.000 ml, quando concluo o treino e escolho 500 ml, então a água do dia passa a 1.500 ml. Dado que informo 78,4 kg "depois do treino", então a pesagem aparece no histórico com essa condição.
+
+## H25. Evolução (ver o progresso, sem julgamento)
+
+- Uma área "Evolução" em Perfil, separada em partes independentes:
+  - **Força**: por exercício, a melhor carga × repetições ao longo do tempo e a força estimada (1RM com fórmula, margem e versão indicadas).
+  - **Peso**: linha das pesagens, separada por condição, com média móvel de 7 dias para suavizar o sobe-e-desce.
+  - **Constância**: treinos feitos por semana e água média.
+- Os textos só descrevem, nunca julgam: "sua carga no supino subiu de 40 para 50 kg em 8 semanas". Nada de "bom", "ruim", cores de alerta, metas ou previsões.
+- Um lembrete fixo explica que peso subindo com força subindo pode ser ganho de músculo, e que a balança é só um ponto de avaliação.
+- A pessoa pode esconder qualquer parte (ex.: esconder o Peso e ver só a Força).
+
+Aceite: Dado supino com 40 kg × 10 em 01/10 e 50 kg × 8 em 26/11, quando abro Evolução → Força → Supino, então vejo as duas marcas, a força estimada de cada uma com a fórmula indicada e a frase descritiva, sem nenhum adjetivo de avaliação.
+
 ## Fora deste corte
 
 - Fotos ou vídeos dos exercícios.
 - Leitura de código de barras e alimentos industrializados por marca (a TACO não tem).
 - Sugestão automática de quantidades de comida ou de metas.
+- Notificação em hora marcada com o app fechado (impossível numa PWA offline; os avisos de horário vêm do Calendário).
 
 ## Requisitos não funcionais
 
