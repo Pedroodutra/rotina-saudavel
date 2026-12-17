@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
+import type { WeightCondition } from '../../domain/energy';
+import { DEFAULT_WEIGH_IN_PROMPT, shouldAskWeighIn } from '../../domain/post-workout';
 import { deviceTimeZone, utcToLocalDate } from '../../domain/time';
 import {
   addRest,
@@ -25,6 +27,7 @@ import type {
 import type { LocalDate } from '../../domain/types';
 import { CarryoverPanel } from '../components/carryover-panel';
 import { PlanBuilder } from '../components/plan-builder';
+import { PostWorkout } from '../components/post-workout';
 import { RestTimer, type RestTimerControls } from '../components/rest-timer';
 import { SetLogger, type SetEntry } from '../components/set-logger';
 import { TrainingConfirm } from '../components/training-confirm';
@@ -198,8 +201,23 @@ function ExerciseForm({ onSave, onCancel, busy }: { onSave: (e: ExerciseDefiniti
   );
 }
 
+/** "Você se pesou hoje?" só quando o Balanço está ligado e o ajuste pede (H24). */
+async function askWeighInNow(data: DataLayer, today: LocalDate): Promise<boolean> {
+  const [energyEnabled, profile] = await Promise.all([data.energy.isEnabled(), data.profile.get()]);
+  const prompt = profile?.weighInPrompt ?? DEFAULT_WEIGH_IN_PROMPT;
+  // O histórico de peso só é lido (e decifrado) quando a regra precisa da última pesagem.
+  const weights = energyEnabled && prompt === 'weekly' ? await data.energy.listWeights() : [];
+  const lastWeighInDate = weights.map((w) => w.localDate).sort().at(-1);
+  return shouldAskWeighIn({ prompt, energyEnabled, lastWeighInDate, today });
+}
+
+interface TrainingScreenProps extends ScreenProps {
+  /** H24: depois de concluir, a região "Fim do treino" (água e pesagem). Sem ela, a tela fica como antes. */
+  postWorkout?: boolean;
+}
+
 /** Tela de Treino (H5): próxima sessão da fila, registro de séries, descanso e catálogo. */
-export function TrainingScreen({ data }: ScreenProps) {
+export function TrainingScreen({ data, postWorkout = false }: TrainingScreenProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -207,6 +225,8 @@ export function TrainingScreen({ data }: ScreenProps) {
   const [building, setBuilding] = useState(false);
   const [creatingExercise, setCreatingExercise] = useState(false);
   const [carryover, setCarryover] = useState<CarryoverPrompt | null>(null);
+  /** Região "Fim do treino" aberta (H24), com a decisão de perguntar a pesagem. */
+  const [finish, setFinish] = useState<{ askWeighIn: boolean } | null>(null);
   /** Trava síncrona contra duplo toque (o estado `busy` só vale no próximo render). */
   const lock = useRef(false);
   const mounted = useRef(true);
@@ -279,6 +299,7 @@ export function TrainingScreen({ data }: ScreenProps) {
   function startSession(): void {
     if (!occurrence) return;
     setCarryover(null);
+    setFinish(null);
     void act(() => data.training.startSession(occurrence, new Date().toISOString()));
   }
 
@@ -304,12 +325,60 @@ export function TrainingScreen({ data }: ScreenProps) {
             if (session) await data.training.finishRest(session.id, nowUtc);
             await data.training.closeOccurrence(occurrence.occurrenceKey, pending === 'complete' ? 'completed' : 'skipped', nowUtc);
           };
+    const completing = pending === 'complete';
     if (await act(action)) {
       setPending(null);
       setCarryover(prompt);
       // Com faltantes, o painel "Você não fez…" leva o foco para o próprio título.
       if (!prompt) nextTitleRef.current?.focus();
+      // A região "Fim do treino" leva o foco para o próprio título ao aparecer.
+      if (completing && postWorkout) await openFinish();
     }
+  }
+
+  async function openFinish(): Promise<void> {
+    let askWeighIn = false;
+    try {
+      askWeighIn = await askWeighInNow(data, utcToLocalDate(new Date().toISOString(), deviceTimeZone()));
+    } catch {
+      // Sem conseguir ler o perfil, pergunta só a água.
+    }
+    if (mounted.current) setFinish({ askWeighIn });
+  }
+
+  /** Grava sem a trava das séries: a região já fechou a pergunta (toque único). */
+  async function saveFinish(action: () => Promise<unknown>, failure: string): Promise<void> {
+    try {
+      await action();
+    } catch {
+      if (mounted.current) setError(failure);
+    }
+  }
+
+  function finishWater(amountMl: number): void {
+    void saveFinish(
+      () =>
+        data.water.addLog({
+          amountMl,
+          occurredAtUtc: new Date().toISOString(),
+          timeZoneId: deviceTimeZone(),
+          source: 'manual',
+        }),
+      'Não foi possível somar a água do treino. Registre de novo na tela de Água.',
+    );
+  }
+
+  function finishWeighIn(weightGrams: number, condition: WeightCondition): void {
+    void saveFinish(
+      () => data.energy.addWeight(weightGrams, new Date().toISOString(), deviceTimeZone(), condition),
+      'Não foi possível salvar a pesagem. Registre de novo na tela de Balanço.',
+    );
+  }
+
+  /** A região sai da tela: o foco vai para a próxima sessão (antes de a região sumir). */
+  function closeFinish(): void {
+    nextTitleRef.current?.focus();
+    setFinish(null);
   }
 
   async function saveCarryover(choices: ReadonlyArray<{ exercise: PlanExercise; toDayId: string }>): Promise<void> {
@@ -444,6 +513,16 @@ export function TrainingScreen({ data }: ScreenProps) {
           missing={carryover.missing}
           targets={carryover.targets}
           onSave={(choices) => void saveCarryover(choices)}
+        />
+      )}
+
+      {finish && (
+        <PostWorkout
+          askWeighIn={finish.askWeighIn}
+          autoFocus={!carryover}
+          onWater={finishWater}
+          onWeighIn={finishWeighIn}
+          onDone={closeFinish}
         />
       )}
 

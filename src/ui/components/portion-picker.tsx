@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import {
   portionNutrients,
   portionToGramsMilli,
@@ -108,7 +108,9 @@ export function PortionPicker({ food, gramsOverride, onConfirm, onSaveMeasureGra
     return () => clearTimeout(id);
   }, [energyLine]);
 
-  const ids = { unit: 'porcao-unidade', quantity: 'porcao-quantidade', weight: 'porcao-peso', title: 'porcao-titulo' };
+  // Ids únicos: a porção aparece no registro da refeição e no formulário de horário ao mesmo tempo.
+  const baseId = useId();
+  const ids = { unit: `${baseId}-unidade`, quantity: `${baseId}-quantidade`, weight: `${baseId}-peso`, title: `${baseId}-titulo` };
 
   function changeUnit(next: string): void {
     setUnit(next);

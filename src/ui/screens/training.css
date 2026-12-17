@@ -92,3 +92,15 @@ fieldset.card { margin: 0; }
 .picker__group { display: grid; gap: 8px; }
 .picker__group-title { margin: 8px 0 0; }
 .picker__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+
+/* H24: fim do treino (região, não diálogo). Alvos de toque de 48 px. */
+.post-workout { display: grid; gap: 12px; margin: 16px 0; }
+.post-workout__title { margin: 0; }
+.post-workout__form { display: grid; gap: 12px; }
+.post-workout__group { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.post-workout__legend { font-weight: 700; padding: 0; margin-bottom: 4px; }
+.post-workout__shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr)); gap: 8px; }
+.post-workout .btn, .post-workout .field input { min-height: 48px; }
+.post-workout__custom { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.post-workout__conditions { display: flex; flex-wrap: wrap; gap: 4px 0; }
+.post-workout__condition { min-height: 48px; font-weight: 400; }

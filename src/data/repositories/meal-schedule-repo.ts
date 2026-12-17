@@ -10,6 +10,8 @@ export type NewMealSchedule = Omit<MealSchedule, 'id' | 'recurrencePlanId' | 'cr
 };
 
 const MINUTE_MS = 60_000;
+/** No máximo 3 lembretes do Calendário por horário (H22; padrão 15, 5 e 0). */
+export const MAX_MEAL_REMINDERS = 3;
 
 function assertLocalDate(date: LocalDate): void {
   if (!isLocalDate(date)) throw new Error(`Data inválida: "${date}" (use AAAA-MM-DD).`);
@@ -21,6 +23,12 @@ function validateSchedule(input: NewMealSchedule): string[] {
   errors.push(...validateName(input.label, 'O nome da refeição'));
   if (!input.remindersMinutesBefore.every((m) => Number.isInteger(m) && m >= 0)) {
     errors.push('Os lembretes devem ser minutos inteiros, a partir de 0.');
+  }
+  if (input.remindersMinutesBefore.length > MAX_MEAL_REMINDERS) {
+    errors.push(`No máximo ${MAX_MEAL_REMINDERS} lembretes por horário.`);
+  }
+  if (!input.plannedItems.every((i) => Number.isInteger(i.defaultQuantityMilli) && i.defaultQuantityMilli > 0)) {
+    errors.push('A quantidade de cada item planejado deve ser maior que zero.');
   }
   const rule = validateRule(input.rule);
   if (!rule.ok) errors.push(...rule.errors);

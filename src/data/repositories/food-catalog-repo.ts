@@ -79,7 +79,8 @@ function assertValidPortion(food: CatalogFood, portion: Portion): number {
   return gramsMilli;
 }
 
-function catalogSnapshot(food: CatalogFood): FoodSnapshot {
+/** Snapshot de um alimento TACO, sempre por 100 g (também usado nos itens planejados dos horários). */
+export function catalogSnapshot(food: CatalogFood): FoodSnapshot {
   return {
     foodId: food.ref,
     foodNameSnapshot: food.name,

@@ -1,3 +1,4 @@
+import { formatInTimeZone } from 'date-fns-tz';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { DataLayer } from '../../data';
 import type { MealWithItems } from '../../data/repositories/nutrition-repo';
@@ -15,7 +16,8 @@ import {
   type Nutrients,
 } from '../../domain/nutrition';
 import { dayNumberToLocalDate, deviceTimeZone, localDateToDayNumber, localDateWeekday, utcToLocalDate } from '../../domain/time';
-import type { LocalDate } from '../../domain/types';
+import type { LocalDate, RecurrencePlan } from '../../domain/types';
+import type { EffectiveMeal, MealSchedule } from '../../domain/meal-schedule';
 import {
   FoodForm,
   formatGrams,
@@ -26,18 +28,11 @@ import {
   type NewFood,
 } from '../components/food-form';
 import { FoodSearch } from '../components/food-search';
+import { MEAL_LABELS, MealScheduleForm, WEEKDAYS } from '../components/meal-schedule-form';
 import { PortionPicker } from '../components/portion-picker';
 import type { ScreenProps } from '../tabs';
 import './health.css';
 import './nutrition.css';
-
-const MEAL_LABELS: Record<MealType, string> = {
-  breakfast: 'Café da manhã',
-  lunch: 'Almoço',
-  snack: 'Lanche',
-  dinner: 'Jantar',
-  other: 'Outra (nome livre)',
-};
 
 function mealTitle(meal: Pick<MealRecord, 'mealType' | 'customName'>): string {
   return meal.mealType === 'other' && meal.customName ? meal.customName : MEAL_LABELS[meal.mealType];
@@ -150,6 +145,149 @@ function goalErrors(form: GoalsForm): Partial<Record<GoalField, string>> {
     if (field) errors[field] ??= message;
   }
   return errors;
+}
+
+// ---------- Horários das refeições (H22) ----------
+
+interface ScheduleRow {
+  schedule: MealSchedule;
+  plan: RecurrencePlan;
+  today: EffectiveMeal | undefined;
+}
+
+function scheduleTime(plan: RecurrencePlan): string {
+  const { rule } = plan;
+  return rule.type === 'daily' || rule.type === 'weekly_days' ? rule.times.join(', ') : '';
+}
+
+function scheduleDays(plan: RecurrencePlan): string {
+  const { rule } = plan;
+  if (rule.type !== 'weekly_days') return 'todos os dias';
+  return WEEKDAYS.filter((w) => rule.days.includes(w.day))
+    .map((w) => w.label)
+    .join(', ');
+}
+
+/** Estado de hoje: "Pendente", "Comida", "Adiada para 13:00"… */
+function scheduleState(meal: EffectiveMeal | undefined): string {
+  if (!meal) return 'Hoje não';
+  switch (meal.state) {
+    case 'pending':
+      return 'Pendente';
+    case 'eaten':
+      return 'Comida';
+    case 'merged':
+      return 'Juntada com a próxima';
+    case 'postponed':
+      if (meal.afterWorkout || meal.dueAtUtc === undefined) return 'Adiada para depois do treino';
+      return `Adiada para ${formatInTimeZone(new Date(meal.dueAtUtc), deviceTimeZone(), 'HH:mm')}`;
+  }
+}
+
+async function loadSchedules(data: DataLayer): Promise<ScheduleRow[]> {
+  const [list, day] = await Promise.all([data.mealSchedule.list(), data.mealSchedule.day(today())]);
+  return list
+    .map(({ schedule, plan }) => ({ schedule, plan, today: day.find((m) => m.schedule.id === schedule.id) }))
+    .sort((a, b) => scheduleTime(a.plan).localeCompare(scheduleTime(b.plan)));
+}
+
+/** Seção "Horários das refeições": lista do dia com o estado, novo, editar e arquivar. */
+function MealSchedulesSection({ data }: ScreenProps) {
+  const [rows, setRows] = useState<ScheduleRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState('');
+  /** `null` = formulário fechado; `''` = novo; id = editar. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const newButtonRef = useRef<HTMLButtonElement>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      setRows(await loadSchedules(data));
+    } catch {
+      setError('Não foi possível carregar os horários das refeições.');
+    }
+  }, [data]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  function closeForm(message: string): void {
+    setEditing(null);
+    setStatus(message);
+    requestAnimationFrame(() => newButtonRef.current?.focus());
+  }
+
+  async function archive(row: ScheduleRow): Promise<void> {
+    setError(null);
+    try {
+      await data.mealSchedule.archive(row.schedule.id, new Date().toISOString());
+      setStatus(`${row.schedule.label} arquivado.`);
+      await reload();
+    } catch {
+      setError(`Não foi possível arquivar ${row.schedule.label}. Tente de novo.`);
+    }
+  }
+
+  return (
+    <section aria-labelledby="alimentacao-horarios" class="nutrition__block">
+      <h2 id="alimentacao-horarios" class="section-title">
+        Horários das refeições
+      </h2>
+      <p class="field__hint">
+        Os avisos de horário vêm pelo Calendário (.ics), com até 3 lembretes silenciosos por refeição.
+      </p>
+      <p class="muted" aria-live="polite">
+        {status}
+      </p>
+      {error && (
+        <p role="alert" class="notice">
+          {error}
+        </p>
+      )}
+      {rows === null && !error && <p class="muted">Carregando…</p>}
+      {rows !== null && rows.length === 0 && <p class="muted">Nenhum horário cadastrado.</p>}
+      {rows !== null && rows.length > 0 && (
+        <ul class="nutrition__schedules" aria-label="Horários cadastrados">
+          {rows.map((row) => {
+            const { schedule } = row;
+            return (
+              <li key={schedule.id} class="nutrition__schedule">
+                <span>
+                  <strong>{`${schedule.label} · ${scheduleTime(row.plan)}`}</strong>
+                  {` · ${scheduleDays(row.plan)} · Hoje: ${scheduleState(row.today)}`}
+                </span>
+                <span class="form__actions">
+                  <button type="button" class="btn" onClick={() => setEditing(schedule.id)}>
+                    Editar<span class="visually-hidden">{` ${schedule.label}`}</span>
+                  </button>
+                  <button type="button" class="btn" onClick={() => void archive(row)}>
+                    Arquivar<span class="visually-hidden">{` ${schedule.label}`}</span>
+                  </button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {editing === null ? (
+        <button ref={newButtonRef} type="button" class="btn" onClick={() => setEditing('')}>
+          Novo horário
+        </button>
+      ) : (
+        <MealScheduleForm
+          key={editing}
+          data={data}
+          {...(editing === '' ? {} : { scheduleId: editing })}
+          onSaved={() => {
+            closeForm('Horário salvo.');
+            void reload();
+          }}
+          onCancel={() => closeForm('')}
+        />
+      )}
+    </section>
+  );
 }
 
 // ---------- Tela ----------
@@ -653,6 +791,8 @@ export function NutritionScreen({ data }: ScreenProps) {
           </div>
         )}
       </section>
+
+      <MealSchedulesSection data={data} />
 
       <section aria-labelledby="alimentacao-registrar" class="nutrition__block">
         <h2 id="alimentacao-registrar" class="section-title">

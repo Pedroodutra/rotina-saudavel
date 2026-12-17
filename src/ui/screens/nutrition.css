@@ -43,3 +43,12 @@
 .portion-picker__grams { margin: 0; font-weight: 600; }
 
 .nutrition__subtitle { font-size: 1rem; margin: 8px 0 0; }
+
+/* Horários das refeições (T-320). */
+.nutrition__schedules { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.nutrition__schedule { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--cor-borda); }
+.meal-schedule-form fieldset { display: grid; gap: 8px; margin: 0; padding: 12px; border: 1px solid var(--cor-borda); border-radius: var(--raio); }
+.meal-schedule-form__days { grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr)); }
+.meal-schedule-form__days legend, .meal-schedule-form__days [role='alert'] { grid-column: 1 / -1; }
+.meal-schedule-form__day { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.meal-schedule-form__day input { width: 22px; height: 22px; min-height: 0; }

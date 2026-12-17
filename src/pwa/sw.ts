@@ -1,10 +1,11 @@
 /// <reference lib="webworker" />
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute, type PrecacheEntry } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
+import { handleNotificationClick } from './sw-handlers';
 
 /**
  * Service worker do app (D3-11, modo `injectManifest`). Repete o que o
- * `generateSW` fazia e abre espaço para a notificação do dia (T-324):
+ * `generateSW` fazia e trata o toque na notificação do dia (T-324, `sw-handlers.ts`):
  * - precache de todo o build (`self.__WB_MANIFEST`, injetado pelo vite-plugin-pwa)
  *   e limpeza dos caches de versões antigas;
  * - navegações respondidas com o `index.html` precacheado (funciona offline, inclusive
@@ -28,6 +29,7 @@ self.addEventListener('message', (event: ExtendableMessageEvent) => {
   }
 });
 
-self.addEventListener('notificationclick', (_event: NotificationEvent) => {
-  // Os botões da notificação do dia chegam no T-324 (sw-handlers.ts).
+// Notificação do dia (T-324): botões gravam na fila de eventos (nunca no banco principal).
+self.addEventListener('notificationclick', (event: NotificationEvent) => {
+  handleNotificationClick(self, event);
 });

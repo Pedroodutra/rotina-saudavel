@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useId, useMemo, useState } from 'preact/hooks';
 import { FOOD_SOURCE_LABEL, searchFoods, type CatalogFood } from '../../domain/food-catalog';
 import type { ScreenProps } from '../tabs';
 import { formatKcal } from './food-form';
@@ -39,6 +39,9 @@ export function FoodSearch({ data, onPick, onNotFound }: FoodSearchProps) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  // Ids únicos: a busca aparece no registro da refeição e no formulário de horário ao mesmo tempo.
+  const inputId = useId();
+  const hintId = `${inputId}-dica`;
 
   useEffect(() => {
     let active = true;
@@ -72,9 +75,9 @@ export function FoodSearch({ data, onPick, onNotFound }: FoodSearchProps) {
   return (
     <div class="food-search">
       <div class="field">
-        <label for="busca-alimento">Buscar alimento</label>
+        <label for={inputId}>Buscar alimento</label>
         <input
-          id="busca-alimento"
+          id={inputId}
           type="search"
           autoComplete="off"
           enterKeyHint="search"
@@ -84,9 +87,9 @@ export function FoodSearch({ data, onPick, onNotFound }: FoodSearchProps) {
             // Dentro do formulário da refeição, Enter não registra a refeição pela metade.
             if (e.key === 'Enter') e.preventDefault();
           }}
-          aria-describedby="busca-alimento-dica"
+          aria-describedby={hintId}
         />
-        <p id="busca-alimento-dica" class="field__hint">
+        <p id={hintId} class="field__hint">
           Digite parte do nome, como “arroz” ou “feij”.
         </p>
       </div>

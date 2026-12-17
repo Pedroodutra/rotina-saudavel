@@ -3,6 +3,7 @@ import { Segmented, type Segment } from '../components/segmented';
 import type { ScreenProps } from '../tabs';
 import { CycleScreen } from './cycle';
 import { EnergyScreen } from './energy';
+import { EvolutionScreen } from './evolution';
 import { LevelScreen } from './level';
 import { SettingsScreen } from './settings';
 
@@ -31,9 +32,12 @@ function segmentsFor(modules: Modules): Segment<ProfileSegment>[] {
  * Aba Perfil: segmentos Nível · Ciclo (só se ligado) · Balanço (só se ligado) · Ajustes (D12).
  * Relê os módulos ao abrir a aba (montagem) e quando Ajustes avisa (`onModulesChanged`).
  * Cada segmento renderiza a tela já existente, com o próprio `<h1>`.
+ * Evolução (H25) é um botão logo abaixo do grupo, fora dele (D3-14: os segmentos são
+ * fixos até o corte 4); aberta, ocupa o lugar do segmento, e tocar um segmento volta a ele.
  */
 export function ProfileHub({ data, value, onChange }: ProfileHubProps) {
   const [modules, setModules] = useState<Modules | null>(null);
+  const [evolution, setEvolution] = useState(false);
   const request = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -69,13 +73,32 @@ export function ProfileHub({ data, value, onChange }: ProfileHubProps) {
   if (!segments) return <p class="muted">Carregando…</p>;
   const current: ProfileSegment = available ? value : 'level';
 
+  function chooseSegment(segment: ProfileSegment): void {
+    setEvolution(false);
+    onChange(segment);
+  }
+
   return (
     <div class="hub">
-      <Segmented label="Perfil" segments={segments} value={current} onChange={onChange} />
-      {current === 'level' && <LevelScreen data={data} />}
-      {current === 'cycle' && <CycleScreen data={data} />}
-      {current === 'energy' && <EnergyScreen data={data} />}
-      {current === 'settings' && <SettingsScreen data={data} onModulesChanged={onModulesChanged} />}
+      <Segmented label="Perfil" segments={segments} value={current} onChange={chooseSegment} />
+      <button
+        type="button"
+        class="btn hub__extra"
+        aria-pressed={evolution ? 'true' : 'false'}
+        onClick={() => setEvolution(true)}
+      >
+        Evolução
+      </button>
+      {evolution ? (
+        <EvolutionScreen data={data} />
+      ) : (
+        <>
+          {current === 'level' && <LevelScreen data={data} />}
+          {current === 'cycle' && <CycleScreen data={data} />}
+          {current === 'energy' && <EnergyScreen data={data} />}
+          {current === 'settings' && <SettingsScreen data={data} onModulesChanged={onModulesChanged} />}
+        </>
+      )}
     </div>
   );
 }
