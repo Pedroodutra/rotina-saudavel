@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Orçamento de bundle (NFR): o JS inicial (entrada do index.html + imports
 // estáticos, sem chunks carregados sob demanda) precisa ficar ≤ 300 KB gzip.
+// Corte 3 (H16): o catálogo da TACO tem de ser um chunk próprio, carregado sob
+// demanda, e nunca fazer parte do JS inicial.
 // Uso: npm run build && npm run check:bundle
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,6 +33,20 @@ const visit = (key) => {
   for (const dep of chunk.imports ?? []) visit(dep);
 };
 for (const [key] of entries) visit(key);
+
+// A TACO precisa existir como chunk sob demanda e ficar fora do fecho inicial.
+const TACO_SRC = 'src/data/seed/taco.generated.json';
+const taco = manifest[TACO_SRC];
+if (!taco || !taco.isDynamicEntry) {
+  console.error(`O catálogo da TACO (${TACO_SRC}) não virou um chunk sob demanda no manifesto do Vite.`);
+  process.exit(1);
+}
+if (files.has(taco.file)) {
+  console.error(`O chunk da TACO (${taco.file}) entrou no JS inicial; ele deve ser carregado só sob demanda.`);
+  process.exit(1);
+}
+const tacoKb = gzipSync(readFileSync(join(DIST, taco.file)), { level: 9 }).length / 1024;
+console.log(`${tacoKb.toFixed(1).padStart(8)} KB  ${taco.file} (TACO, sob demanda, fora do inicial)`);
 
 let total = 0;
 for (const file of [...files].filter((f) => f.endsWith('.js')).sort()) {

@@ -33,6 +33,7 @@ Especificação aprovada pelo Pedro em 17/12/2026 (PORTÃO 1). Plano: `plano.md`
 | T-325 Água na barra de notificações | aprovada | 2 | "Tirar da barra" desliga |
 | T-328 Ajustes do corte 3 | aprovada | 2 | privacidade refaz a notificação na hora |
 | T-329 Casca e Hoje | GREEN | — | "pendente com Balanço ligado" = concluído |
+| T-330 e2e offline do corte 3, bundle, README | pronta | — | 3 e2e; notificação testada de verdade; 143,1 KB gzip |
 
 ## Testes alterados depois do RED (decisões do maestro)
 
