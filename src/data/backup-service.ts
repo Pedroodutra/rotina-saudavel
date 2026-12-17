@@ -1,13 +1,14 @@
 import {
+  ALL_DATA_TABLES,
   CUT2_TABLES,
-  USER_DATA_TABLES,
+  CUT3_TABLES,
   type CycleEntryRecord,
+  type DataTable,
   type EncryptedField,
   type EnergyProfileRecord,
   type MedicationLogRecord,
   type MedicationPlanRecord,
   type RotinaDB,
-  type UserDataTable,
   type WeightLogRecord,
 } from './db';
 import type { FieldCipher } from './field-cipher';
@@ -26,7 +27,7 @@ const FILE_TYPE = 'application/json';
 export const MAX_BACKUP_FILE_CHARS = 50 * 1024 * 1024;
 
 type Row = Record<string, unknown>;
-type TableRows = Record<UserDataTable, Row[]>;
+type TableRows = Record<DataTable, Row[]>;
 
 /**
  * Como uma tabela com campos cifrados vai para o payload em claro e volta.
@@ -39,7 +40,7 @@ interface Codec {
   seal(cipher: FieldCipher, row: Row): Promise<Row>;
 }
 
-const CODECS: Partial<Record<UserDataTable, Codec>> = {
+const CODECS: Partial<Record<DataTable, Codec>> = {
   medicationPlans: {
     async open(cipher, row) {
       const { nameEnc, instructionsEnc, ...rest } = row as unknown as MedicationPlanRecord;
@@ -124,11 +125,12 @@ const CODECS: Partial<Record<UserDataTable, Codec>> = {
 };
 
 /**
- * Exporta/importa todas as tabelas de USER_DATA_TABLES (formato v1, D10).
+ * Exporta/importa todas as tabelas de ALL_DATA_TABLES (formato v1, D10).
  * Exportar: lê tudo, decifra os campos sensíveis (a chave local não sai do
- * aparelho), monta BackupPayload e chama `encryptBackup`.
+ * aparelho), monta BackupPayload e chama `encryptBackup`. Uma tabela do corte 3
+ * só entra no payload quando tem registros (D3-10 do corte 3).
  * Importar: `decryptBackup` e validação primeiro (sem tocar no banco): as
- * tabelas v1 são obrigatórias, as do corte 2 opcionais (ausentes = vazias).
+ * tabelas v1 são obrigatórias, as dos cortes 2 e 3 opcionais (ausentes = vazias).
  * Depois recifra com a chave local, ainda fora da transação (aguardar
  * WebCrypto dentro de uma transação Dexie a encerraria). Só então, numa única
  * transação 'rw' sobre todas as tabelas, limpa e regrava; backup sem
@@ -144,7 +146,10 @@ export class BackupService {
   /** Devolve o arquivo pronto para o Compartilhar (`application/json`). */
   async exportFile(password: string): Promise<File> {
     const stored = await this.readAll();
-    const tables = await this.mapTables(stored, 'open');
+    const mapped = await this.mapTables(stored, 'open');
+    const cut3 = new Set<string>(CUT3_TABLES);
+    // Tabela do corte 3 vazia fica de fora do payload (os backups antigos têm o conjunto exato).
+    const tables = Object.fromEntries(Object.entries(mapped).filter(([t, rows]) => !cut3.has(t) || rows.length > 0));
     const exportedAtUtc = new Date().toISOString();
     const payload: BackupPayload = { schemaVersion: SCHEMA_VERSION, exportedAtUtc, tables };
     const envelope = await encryptBackup(payload, password);
@@ -160,9 +165,9 @@ export class BackupService {
     const { rows: plain, legacy } = validateTables(payload);
     const rows = await this.mapTables(plain, 'seal');
     const nowUtc = new Date().toISOString();
-    const tables = USER_DATA_TABLES.map((t) => this.db.table(t));
+    const tables = ALL_DATA_TABLES.map((t) => this.db.table(t));
     await this.db.transaction('rw', tables, async () => {
-      for (const t of USER_DATA_TABLES) {
+      for (const t of ALL_DATA_TABLES) {
         const table = this.db.table(t);
         await table.clear();
         await table.bulkAdd(rows[t]);
@@ -172,10 +177,10 @@ export class BackupService {
   }
 
   private async readAll(): Promise<TableRows> {
-    const tables = USER_DATA_TABLES.map((t) => this.db.table(t));
+    const tables = ALL_DATA_TABLES.map((t) => this.db.table(t));
     return this.db.transaction('r', tables, async () => {
       const out = {} as TableRows;
-      for (const t of USER_DATA_TABLES) out[t] = (await this.db.table(t).toArray()) as Row[];
+      for (const t of ALL_DATA_TABLES) out[t] = (await this.db.table(t).toArray()) as Row[];
       return out;
     });
   }
@@ -183,7 +188,7 @@ export class BackupService {
   /** Aplica o codec de cada tabela cifrada (fora de transação); as demais passam iguais. */
   private async mapTables(input: TableRows, op: keyof Codec): Promise<TableRows> {
     const out = { ...input };
-    for (const t of USER_DATA_TABLES) {
+    for (const t of ALL_DATA_TABLES) {
       const codec = CODECS[t];
       if (codec) out[t] = await Promise.all(input[t].map((r) => codec[op](this.cipher, r)));
     }
@@ -211,20 +216,20 @@ function requireString(value: unknown, field: string): string {
 }
 
 /**
- * Exige as tabelas v1 e aceita a ausência das do corte 2 (ficam vazias); cada
+ * Exige as tabelas v1 e aceita a ausência das dos cortes 2 e 3 (ficam vazias); cada
  * uma é uma lista de objetos. Tabela desconhecida (inclusive `keys`) é rejeitada.
  * `legacy` = backup do corte 1 (sem `xpLedger`): pede o XP retroativo.
  */
 function validateTables(payload: unknown): { rows: TableRows; legacy: boolean } {
   if (!isRecord(payload) || !isRecord(payload.tables)) throw invalid('Backup sem tabelas.');
   const { tables } = payload;
-  const allowed = new Set<string>(USER_DATA_TABLES);
+  const allowed = new Set<string>(ALL_DATA_TABLES);
   for (const name of Object.keys(tables)) {
     if (!allowed.has(name)) throw invalid(`Tabela desconhecida no backup: ${name}.`);
   }
-  const optional = new Set<string>(CUT2_TABLES);
+  const optional = new Set<string>([...CUT2_TABLES, ...CUT3_TABLES]);
   const rows = {} as TableRows;
-  for (const t of USER_DATA_TABLES) {
+  for (const t of ALL_DATA_TABLES) {
     const list = optional.has(t) && !(t in tables) ? [] : tables[t];
     if (!Array.isArray(list) || !list.every(isRecord)) throw invalid(`Tabela ${t} ausente ou inválida no backup.`);
     rows[t] = list;

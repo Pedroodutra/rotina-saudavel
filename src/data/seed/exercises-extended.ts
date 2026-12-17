@@ -1,11 +1,286 @@
+import { MUSCLE_GROUP_LABELS, type EquipmentKind, type MuscleGroup } from '../../domain/training/muscle-groups';
 import type { ExerciseDefinition } from '../../domain/training/types';
 
 /**
- * Catálogo ampliado (H19): ~108 exercícios ORIGINAIS além dos 12 de
- * `INITIAL_EXERCISES` (total ~120), com `muscleGroup` e `equipmentKind`.
+ * Catálogo ampliado (H19): 108 exercícios ORIGINAIS além dos 12 de
+ * `INITIAL_EXERCISES` (total 120), com `muscleGroup` e `equipmentKind`.
+ * Nomes e instruções escritos para este app (sem copiar bases de terceiros).
  * Ids estáveis `cat-…`, nunca reaproveitados; entram por
  * `TrainingRepository.ensureFullCatalog` (mesmo mecanismo do `ensureCatalog`).
  * Fica num arquivo à parte porque testes antigos fixam o tamanho de `INITIAL_EXERCISES`.
  */
-// SCAFFOLD: substituir em T-309
-export const EXTENDED_EXERCISES: readonly ExerciseDefinition[] = [];
+
+type Tracking = Pick<ExerciseDefinition, 'trackingMode' | 'loadIncrementGrams' | 'secondsPerRep'>;
+
+/** Carga × repetições: menor incremento em gramas e segundos por repetição. */
+function load(loadIncrementGrams: number, secondsPerRep = 3): Tracking {
+  return { trackingMode: 'weight_reps', loadIncrementGrams, secondsPerRep };
+}
+
+/** Só repetições (peso do corpo ou elástico). */
+function reps(secondsPerRep = 3): Tracking {
+  return { trackingMode: 'bodyweight_reps', secondsPerRep };
+}
+
+/** Isometria, registrada em segundos. */
+const HOLD: Tracking = { trackingMode: 'duration_seconds' };
+
+function exercise(
+  id: string,
+  name: string,
+  muscleGroup: MuscleGroup,
+  equipmentKind: EquipmentKind,
+  equipment: string,
+  tracking: Tracking,
+  instructions: string,
+): ExerciseDefinition {
+  return {
+    id,
+    name,
+    instructions,
+    primaryGroup: MUSCLE_GROUP_LABELS[muscleGroup].toLocaleLowerCase('pt-BR'),
+    equipment,
+    ...tracking,
+    muscleGroup,
+    equipmentKind,
+    builtIn: true,
+  };
+}
+
+export const EXTENDED_EXERCISES: readonly ExerciseDefinition[] = [
+  // Peito
+  exercise('cat-supino-reto-barra', 'Supino reto com barra', 'peito', 'free_weight', 'barra, anilhas e banco', load(2000),
+    'Deitado no banco, desça a barra com controle até tocar de leve o meio do peito e empurre de volta, com os pés firmes no chão.'),
+  exercise('cat-supino-inclinado-halteres', 'Supino inclinado com halteres', 'peito', 'free_weight', 'halteres e banco inclinado', load(2000),
+    'Com o banco inclinado, desça os halteres ao lado da parte de cima do peito e empurre para cima, aproximando-os no alto.'),
+  exercise('cat-supino-declinado-barra', 'Supino declinado com barra', 'peito', 'free_weight', 'barra, anilhas e banco declinado', load(2000),
+    'Com as pernas presas no banco declinado, desça a barra até a parte de baixo do peito e suba sem tirar as costas do banco.'),
+  exercise('cat-crucifixo-halteres', 'Crucifixo com halteres', 'peito', 'free_weight', 'halteres e banco', load(1000),
+    'Deitado, braços abertos e cotovelos levemente dobrados, desça os halteres em arco até sentir o peito alongar e feche o movimento.'),
+  exercise('cat-pullover-halter', 'Pullover com halter', 'peito', 'free_weight', 'halter e banco', load(2000),
+    'Deitado no banco, segure um halter com as duas mãos acima do peito e leve-o para trás da cabeça com os cotovelos firmes; volte ao alto.'),
+  exercise('cat-supino-maquina', 'Supino na máquina', 'peito', 'machine', 'máquina de supino', load(5000),
+    'Ajuste o banco para as pegadas ficarem na altura do peito. Empurre até quase estender os braços e volte devagar.'),
+  exercise('cat-voador-maquina', 'Voador na máquina', 'peito', 'machine', 'máquina voador', load(5000),
+    'Sentado com as costas apoiadas, junte os braços à frente do peito num arco e abra com controle até a linha dos ombros.'),
+  exercise('cat-crossover-polia-alta', 'Crossover na polia alta', 'peito', 'cable', 'cabo (polia alta)', load(2500),
+    'Um passo à frente, puxe os cabos de cima para baixo até as mãos se encontrarem diante do quadril; volte sem deixar o peso bater.'),
+  exercise('cat-crucifixo-polia-baixa', 'Crucifixo na polia baixa', 'peito', 'cable', 'cabo (polia baixa)', load(2500),
+    'Com os cabos vindo de baixo, leve as mãos para cima e para o centro, na altura do peito, e desça abrindo os braços devagar.'),
+  exercise('cat-flexao-inclinada', 'Flexão inclinada no banco', 'peito', 'bodyweight', 'banco', reps(),
+    'Mãos apoiadas num banco ou degrau, corpo reto, desça o peito até perto da borda e empurre. Quanto mais alto o apoio, mais fácil.'),
+  exercise('cat-flexao-pes-elevados', 'Flexão com pés elevados', 'peito', 'bodyweight', 'banco', reps(),
+    'Pés sobre um banco e mãos no chão, corpo alinhado; desça o peito com controle e empurre. Fica mais difícil que a flexão comum.'),
+  exercise('cat-mergulho-paralelas', 'Mergulho nas paralelas', 'peito', 'bodyweight', 'paralelas', reps(),
+    'Nas paralelas, incline o tronco à frente e desça dobrando os cotovelos até sentir o peito alongar; suba empurrando as barras.'),
+  exercise('cat-supino-elastico', 'Supino em pé com elástico', 'peito', 'band', 'elástico preso atrás', reps(2),
+    'Prenda o elástico atrás de você na altura do peito e empurre as pontas para frente até estender os braços; volte devagar.'),
+
+  // Costas
+  exercise('cat-puxada-frente', 'Puxada frontal na polia', 'costas', 'cable', 'cabo (polia alta)', load(5000),
+    'Sentado com as coxas presas, puxe a barra até a parte de cima do peito levando os cotovelos para baixo; suba com controle.'),
+  exercise('cat-puxada-triangulo', 'Puxada com triângulo', 'costas', 'cable', 'cabo (polia alta) e triângulo', load(5000),
+    'Com o triângulo, puxe até perto do peito mantendo o tronco quase parado e solte devagar até estender os braços.'),
+  exercise('cat-remada-baixa-cabo', 'Remada sentada no cabo', 'costas', 'cable', 'cabo (polia baixa)', load(5000),
+    'Sentado, coluna alta, puxe a pegada até a barriga juntando as escápulas e estenda os braços sem curvar as costas.'),
+  exercise('cat-pulldown-bracos-estendidos', 'Pulldown com braços estendidos', 'costas', 'cable', 'cabo (polia alta)', load(2500),
+    'Em pé de frente para a polia, braços quase retos, leve a barra do alto até as coxas num arco e volte sem dobrar os cotovelos.'),
+  exercise('cat-remada-curvada-barra', 'Remada curvada com barra', 'costas', 'free_weight', 'barra e anilhas', load(2500),
+    'Tronco inclinado à frente e costas retas, puxe a barra até o umbigo e desça até estender os braços, sem dar tranco.'),
+  exercise('cat-levantamento-terra', 'Levantamento terra com barra', 'costas', 'free_weight', 'barra e anilhas', load(5000),
+    'Barra perto das canelas, costas retas, empurre o chão com as pernas e estenda o quadril até ficar em pé; desça pelo mesmo caminho.'),
+  exercise('cat-remada-maquina', 'Remada na máquina', 'costas', 'machine', 'máquina de remada', load(5000),
+    'Peito apoiado na almofada, puxe as pegadas para trás aproximando as escápulas e volte até os braços ficarem estendidos.'),
+  exercise('cat-puxada-maquina', 'Puxada na máquina articulada', 'costas', 'machine', 'máquina de puxada', load(5000),
+    'Ajuste o assento para alcançar as pegadas com os braços esticados e puxe para baixo, levando os cotovelos junto ao corpo.'),
+  exercise('cat-barra-fixa-assistida', 'Barra fixa assistida na máquina', 'costas', 'machine', 'máquina de barra assistida', load(5000),
+    'Apoie os joelhos na plataforma e puxe até o queixo passar a barra. Nesta máquina, mais carga significa mais ajuda.'),
+  exercise('cat-barra-fixa-supinada', 'Barra fixa com pegada supinada', 'costas', 'bodyweight', 'barra fixa', reps(4),
+    'Mãos viradas para você, na largura dos ombros. Puxe até o queixo passar a barra e desça devagar até estender os braços.'),
+  exercise('cat-remada-invertida', 'Remada invertida', 'costas', 'bodyweight', 'mesa firme ou barra baixa', reps(),
+    'Deitado sob uma barra baixa, corpo reto e calcanhares no chão, puxe o peito até a barra e desça com controle.'),
+  exercise('cat-extensao-lombar', 'Extensão lombar no banco romano', 'costas', 'bodyweight', 'banco romano', reps(),
+    'Quadril apoiado no banco, desça o tronco à frente com as costas retas e suba até alinhar com as pernas, sem passar da linha.'),
+  exercise('cat-remada-elastico', 'Remada com elástico', 'costas', 'band', 'elástico', reps(2),
+    'Sentado com as pernas esticadas e o elástico nos pés, puxe as pontas até a cintura juntando as escápulas e volte devagar.'),
+
+  // Ombros
+  exercise('cat-elevacao-lateral-halteres', 'Elevação lateral com halteres', 'ombros', 'free_weight', 'halteres', load(1000),
+    'Em pé, cotovelos levemente dobrados, eleve os halteres pelas laterais até a altura dos ombros e desça devagar.'),
+  exercise('cat-elevacao-frontal-halteres', 'Elevação frontal com halteres', 'ombros', 'free_weight', 'halteres', load(1000),
+    'Eleve um halter de cada vez à frente do corpo até a altura dos olhos, com o braço quase reto, e desça sem balançar.'),
+  exercise('cat-desenvolvimento-barra-em-pe', 'Desenvolvimento em pé com barra', 'ombros', 'free_weight', 'barra e anilhas', load(2500),
+    'Barra apoiada na frente dos ombros, abdômen firme, empurre-a acima da cabeça até estender os braços e volte ao ponto de partida.'),
+  exercise('cat-crucifixo-inverso-halteres', 'Crucifixo inverso com halteres', 'ombros', 'free_weight', 'halteres', load(1000),
+    'Tronco inclinado à frente, abra os braços para os lados até a linha dos ombros, apertando a parte de trás deles, e desça.'),
+  exercise('cat-desenvolvimento-com-giro', 'Desenvolvimento girando os halteres', 'ombros', 'free_weight', 'halteres e banco', load(1000),
+    'Comece com as palmas voltadas para você na frente dos ombros; ao subir, gire as mãos para frente. Desça desfazendo o giro.'),
+  exercise('cat-desenvolvimento-maquina', 'Desenvolvimento na máquina', 'ombros', 'machine', 'máquina de desenvolvimento', load(5000),
+    'Sentado com as costas apoiadas, empurre as pegadas acima da cabeça sem travar os cotovelos e desça até a altura das orelhas.'),
+  exercise('cat-elevacao-lateral-maquina', 'Elevação lateral na máquina', 'ombros', 'machine', 'máquina de elevação lateral', load(2500),
+    'Braços apoiados nas almofadas, eleve os cotovelos para os lados até a altura dos ombros e desça com calma.'),
+  exercise('cat-crucifixo-inverso-maquina', 'Crucifixo inverso na máquina', 'ombros', 'machine', 'máquina voador', load(2500),
+    'De frente para o encosto do voador, abra os braços para trás na altura dos ombros e volte devagar à frente.'),
+  exercise('cat-elevacao-lateral-cabo', 'Elevação lateral no cabo', 'ombros', 'cable', 'cabo (polia baixa)', load(1250),
+    'De lado para a polia, segure o cabo com a mão de fora e eleve o braço até a altura do ombro; desça sem pressa.'),
+  exercise('cat-puxada-para-o-rosto', 'Puxada para o rosto na corda', 'ombros', 'cable', 'cabo (polia alta) e corda', load(2500),
+    'Com a corda na altura do rosto, puxe as pontas em direção às orelhas abrindo os cotovelos para fora e volte estendendo os braços.'),
+  exercise('cat-elevacao-lateral-elastico', 'Elevação lateral com elástico', 'ombros', 'band', 'elástico', reps(),
+    'Pise no meio do elástico e eleve as pontas pelas laterais até a linha dos ombros, cotovelos levemente dobrados; desça devagar.'),
+  exercise('cat-flexao-quadril-elevado', 'Flexão com quadril elevado', 'ombros', 'bodyweight', 'nenhum', reps(),
+    'Mãos e pés no chão com o quadril alto, em V invertido. Dobre os cotovelos levando a cabeça em direção ao chão e empurre de volta.'),
+
+  // Bíceps
+  exercise('cat-rosca-barra-reta', 'Rosca com barra reta', 'biceps', 'free_weight', 'barra e anilhas', load(2000),
+    'Em pé, pegada na largura dos ombros, suba a barra dobrando os cotovelos sem jogar o tronco e desça até estender os braços.'),
+  exercise('cat-rosca-martelo', 'Rosca martelo', 'biceps', 'free_weight', 'halteres', load(1000),
+    'Palmas voltadas uma para a outra, suba os halteres dobrando os cotovelos e desça devagar, sem afastar os braços do corpo.'),
+  exercise('cat-rosca-alternada', 'Rosca alternada com halteres', 'biceps', 'free_weight', 'halteres', load(1000),
+    'Suba um halter de cada vez, girando a palma para cima no caminho, e só comece o outro lado depois de descer o primeiro.'),
+  exercise('cat-rosca-concentrada', 'Rosca concentrada', 'biceps', 'free_weight', 'halter e banco', load(1000),
+    'Sentado, cotovelo apoiado na parte de dentro da coxa, suba o halter até perto do ombro e desça até quase estender o braço.'),
+  exercise('cat-rosca-banco-scott', 'Rosca no banco Scott com barra W', 'biceps', 'free_weight', 'barra W e banco Scott', load(1000),
+    'Braços apoiados na almofada inclinada, suba a barra até a altura dos ombros e desça devagar, sem soltar o peso no final.'),
+  exercise('cat-rosca-inclinada', 'Rosca no banco inclinado', 'biceps', 'free_weight', 'halteres e banco inclinado', load(1000),
+    'Encostado no banco inclinado, braços pendurados, suba os halteres sem levar os cotovelos para frente e desça até alongar.'),
+  exercise('cat-rosca-inversa', 'Rosca inversa com barra', 'biceps', 'free_weight', 'barra e anilhas', load(1000),
+    'Pegada com as palmas para baixo, suba a barra dobrando os cotovelos e desça devagar. Trabalha também o antebraço.'),
+  exercise('cat-rosca-cabo', 'Rosca no cabo', 'biceps', 'cable', 'cabo (polia baixa)', load(1250),
+    'De frente para a polia baixa, segure a barra curta e suba dobrando os cotovelos, que ficam parados ao lado do corpo.'),
+  exercise('cat-rosca-maquina', 'Rosca na máquina', 'biceps', 'machine', 'máquina de rosca', load(2500),
+    'Ajuste o assento para os cotovelos ficarem alinhados ao eixo da máquina, dobre os braços até o fim e volte com controle.'),
+  exercise('cat-rosca-elastico', 'Rosca com elástico', 'biceps', 'band', 'elástico', reps(),
+    'Pise no elástico e segure as pontas com as palmas para cima; dobre os cotovelos até os ombros e desça segurando a volta.'),
+
+  // Tríceps
+  exercise('cat-triceps-corda', 'Tríceps na polia com corda', 'triceps', 'cable', 'cabo (polia alta) e corda', load(2500),
+    'Cotovelos colados ao corpo, empurre a corda para baixo até estender os braços, abrindo as pontas no final; volte até 90°.'),
+  exercise('cat-triceps-barra-polia', 'Tríceps na polia com barra', 'triceps', 'cable', 'cabo (polia alta)', load(2500),
+    'Segure a barra com as palmas para baixo e estenda os cotovelos até as mãos chegarem às coxas, sem mexer os ombros.'),
+  exercise('cat-triceps-testa', 'Tríceps testa com barra W', 'triceps', 'free_weight', 'barra W e banco', load(1000),
+    'Deitado, braços apontados para cima, dobre só os cotovelos levando a barra para perto da testa e estenda de volta.'),
+  exercise('cat-triceps-frances', 'Tríceps francês com halter', 'triceps', 'free_weight', 'halter', load(1000),
+    'Sentado, segure um halter com as duas mãos atrás da cabeça e estenda os braços para cima, com os cotovelos apontados à frente.'),
+  exercise('cat-triceps-coice', 'Tríceps coice com halter', 'triceps', 'free_weight', 'halter e banco', load(1000),
+    'Tronco inclinado e braço colado ao corpo, estenda o cotovelo levando o halter para trás e volte até 90°.'),
+  exercise('cat-supino-pegada-fechada', 'Supino com pegada fechada', 'triceps', 'free_weight', 'barra, anilhas e banco', load(2000),
+    'Pegada na largura dos ombros, desça a barra até a parte de baixo do peito com os cotovelos perto do corpo e empurre.'),
+  exercise('cat-triceps-maquina', 'Tríceps na máquina', 'triceps', 'machine', 'máquina de tríceps', load(2500),
+    'Sentado, cotovelos apoiados, empurre as pegadas para baixo até estender os braços e volte devagar.'),
+  exercise('cat-mergulho-banco', 'Mergulho no banco', 'triceps', 'bodyweight', 'banco', reps(),
+    'Mãos na borda de um banco atrás de você, desça o quadril dobrando os cotovelos e suba estendendo. Joelhos dobrados facilitam.'),
+  exercise('cat-flexao-maos-proximas', 'Flexão com mãos próximas', 'triceps', 'bodyweight', 'nenhum', reps(),
+    'Mãos abaixo do peito, perto uma da outra, cotovelos raspando o corpo; desça com o tronco reto e empurre de volta.'),
+  exercise('cat-triceps-elastico', 'Tríceps acima da cabeça com elástico', 'triceps', 'band', 'elástico', reps(),
+    'Pise no elástico e segure a ponta atrás da cabeça; estenda os braços para o alto e volte dobrando só os cotovelos.'),
+
+  // Quadríceps
+  exercise('cat-agachamento-livre-barra', 'Agachamento livre com barra', 'quadriceps', 'free_weight', 'barra, anilhas e suporte', load(2500),
+    'Barra apoiada no alto das costas, pés na largura dos ombros, desça o quadril como quem senta e suba empurrando o chão.'),
+  exercise('cat-agachamento-frontal', 'Agachamento frontal com barra', 'quadriceps', 'free_weight', 'barra, anilhas e suporte', load(2500),
+    'Barra apoiada na frente dos ombros, cotovelos altos, desça com o tronco ereto e suba sem deixar os joelhos caírem para dentro.'),
+  exercise('cat-agachamento-bulgaro', 'Agachamento búlgaro com halteres', 'quadriceps', 'free_weight', 'halteres e banco', load(2000),
+    'Peito de um pé apoiado num banco atrás, desça com a perna da frente até a coxa ficar perto da horizontal e suba. Troque de lado.'),
+  exercise('cat-afundo-andando', 'Afundo andando com halteres', 'quadriceps', 'free_weight', 'halteres', load(2000),
+    'Com um halter em cada mão, dê passadas longas para frente descendo o joelho de trás perto do chão e siga alternando.'),
+  exercise('cat-leg-press-45', 'Leg press 45°', 'quadriceps', 'machine', 'máquina leg press', load(10000),
+    'Costas apoiadas e pés na plataforma, destrave e dobre os joelhos até cerca de 90°; empurre sem travar os joelhos no alto.'),
+  exercise('cat-cadeira-extensora', 'Cadeira extensora', 'quadriceps', 'machine', 'máquina extensora', load(5000),
+    'Sentado com o rolo sobre o peito do pé, estenda os joelhos até a perna ficar reta, segure um instante e desça devagar.'),
+  exercise('cat-agachamento-hack', 'Agachamento no hack', 'quadriceps', 'machine', 'máquina hack', load(10000),
+    'Costas no encosto e ombros sob as almofadas, desça dobrando os joelhos até onde for confortável e suba empurrando a plataforma.'),
+  exercise('cat-agachamento-smith', 'Agachamento no Smith', 'quadriceps', 'machine', 'máquina Smith', load(5000),
+    'Barra guiada nas costas e pés um pouco à frente, desça até as coxas ficarem perto da horizontal e suba de forma contínua.'),
+  exercise('cat-agachamento-sem-carga', 'Agachamento sem carga', 'quadriceps', 'bodyweight', 'nenhum', reps(),
+    'Pés na largura dos ombros, braços à frente, desça o quadril até onde conseguir com os calcanhares no chão e suba.'),
+  exercise('cat-subida-no-banco', 'Subida no banco', 'quadriceps', 'bodyweight', 'banco ou degrau', reps(),
+    'Suba num banco firme apoiando o pé inteiro e estendendo a perna da frente; desça devagar e alterne. Halteres deixam mais difícil.'),
+  exercise('cat-agachamento-elastico', 'Agachamento com elástico', 'quadriceps', 'band', 'elástico', reps(),
+    'Pise no elástico e passe as pontas por cima dos ombros; agache mantendo o peito aberto e suba vencendo a tensão.'),
+
+  // Posteriores
+  exercise('cat-mesa-flexora', 'Mesa flexora', 'posteriores', 'machine', 'máquina flexora', load(5000),
+    'Deitado de bruços, rolo logo acima dos calcanhares, dobre os joelhos trazendo o rolo em direção ao glúteo e desça devagar.'),
+  exercise('cat-cadeira-flexora', 'Cadeira flexora', 'posteriores', 'machine', 'máquina flexora sentada', load(5000),
+    'Sentado com a perna estendida sobre o rolo, puxe-o para baixo e para trás dobrando os joelhos e volte sem soltar o peso.'),
+  exercise('cat-flexora-em-pe', 'Flexora em pé na máquina', 'posteriores', 'machine', 'máquina flexora em pé', load(2500),
+    'Uma perna de cada vez, dobre o joelho levando o calcanhar para trás e para cima, sem arquear a lombar; desça com controle.'),
+  exercise('cat-stiff-halteres', 'Stiff com halteres', 'posteriores', 'free_weight', 'halteres', load(2000),
+    'Pernas quase retas, leve o quadril para trás descendo os halteres rente às coxas até sentir alongar atrás e suba.'),
+  exercise('cat-terra-romeno-unilateral', 'Terra romeno unilateral com halter', 'posteriores', 'free_weight', 'halter', load(2000),
+    'Apoiado numa perna, incline o tronco à frente enquanto a outra perna vai para trás, em linha; volte devagar à posição em pé.'),
+  exercise('cat-bom-dia', 'Bom-dia com barra', 'posteriores', 'free_weight', 'barra e anilhas', load(2500),
+    'Barra nas costas e joelhos levemente dobrados, incline o tronco à frente com a coluna reta até perto da horizontal e suba.'),
+  exercise('cat-flexao-nordica', 'Flexão nórdica assistida', 'posteriores', 'bodyweight', 'apoio para os pés', reps(5),
+    'Ajoelhado com os calcanhares presos, incline o corpo à frente o mais devagar que conseguir; use as mãos para amortecer e voltar.'),
+  exercise('cat-ponte-pes-elevados', 'Ponte com pés elevados', 'posteriores', 'bodyweight', 'banco', reps(),
+    'Deitado de costas com os calcanhares sobre um banco, eleve o quadril empurrando com os calcanhares e desça sem encostar.'),
+  exercise('cat-flexora-elastico', 'Flexora deitada com elástico', 'posteriores', 'band', 'elástico preso à frente', reps(),
+    'De bruços, com o elástico preso a um ponto fixo e ao tornozelo, dobre o joelho puxando o calcanhar em direção ao glúteo.'),
+
+  // Glúteos
+  exercise('cat-elevacao-pelvica-barra', 'Elevação pélvica com barra', 'gluteos', 'free_weight', 'barra, anilhas e banco', load(5000),
+    'Costas apoiadas na borda do banco e barra sobre o quadril, empurre o quadril para cima até alinhar o tronco com as coxas e desça.'),
+  exercise('cat-agachamento-sumo', 'Agachamento sumô com halter', 'gluteos', 'free_weight', 'halter', load(2000),
+    'Pés bem afastados e pontas para fora, segure um halter entre as pernas e desça com o tronco ereto, subindo pelos calcanhares.'),
+  exercise('cat-elevacao-pelvica-maquina', 'Elevação pélvica na máquina', 'gluteos', 'machine', 'máquina de elevação pélvica', load(5000),
+    'Costas no apoio e cinto sobre o quadril, eleve o quadril até ficar alinhado com o tronco, segure um instante e desça.'),
+  exercise('cat-gluteo-maquina', 'Glúteo na máquina de coice', 'gluteos', 'machine', 'máquina de glúteo', load(2500),
+    'Apoiado na máquina, empurre a plataforma para trás estendendo o quadril de uma perna, sem arquear a lombar; volte devagar.'),
+  exercise('cat-abducao-maquina', 'Abdução de quadril na máquina', 'gluteos', 'machine', 'máquina abdutora', load(5000),
+    'Sentado com as almofadas por fora dos joelhos, abra as pernas o máximo confortável e feche resistindo ao peso.'),
+  exercise('cat-coice-cabo', 'Coice no cabo', 'gluteos', 'cable', 'cabo (polia baixa) e tornozeleira', load(1250),
+    'Com a tornozeleira presa ao cabo, leve a perna estendida para trás contraindo o glúteo e volte sem girar o quadril.'),
+  exercise('cat-caminhada-lateral-elastico', 'Caminhada lateral com elástico', 'gluteos', 'band', 'mini band (elástico)', reps(2),
+    'Elástico acima dos joelhos, joelhos levemente dobrados, dê passos laterais curtos sem deixar os pés se juntarem. Volte ao outro lado.'),
+  exercise('cat-ponte-unilateral', 'Ponte de glúteo unilateral', 'gluteos', 'bodyweight', 'nenhum', reps(),
+    'Deitado, um pé no chão e a outra perna estendida no ar, eleve o quadril empurrando com o calcanhar de apoio e desça. Troque de lado.'),
+  exercise('cat-coice-quatro-apoios', 'Coice em quatro apoios', 'gluteos', 'bodyweight', 'colchonete', reps(2),
+    'Em quatro apoios, leve um joelho dobrado para cima e para trás até a coxa ficar na linha do tronco e volte. Faça os dois lados.'),
+  exercise('cat-ponte-sustentada', 'Ponte de glúteo sustentada', 'gluteos', 'bodyweight', 'nenhum', HOLD,
+    'Eleve o quadril como na ponte de glúteo e mantenha lá em cima, com o glúteo contraído e a lombar neutra, respirando normalmente.'),
+
+  // Panturrilha
+  exercise('cat-panturrilha-em-pe-maquina', 'Panturrilha em pé na máquina', 'panturrilha', 'machine', 'máquina de panturrilha', load(5000, 2),
+    'Ombros sob as almofadas e pontas dos pés na plataforma, suba o máximo nas pontas e desça até alongar os calcanhares.'),
+  exercise('cat-panturrilha-sentado', 'Panturrilha sentado na máquina', 'panturrilha', 'machine', 'máquina de panturrilha sentada', load(5000, 2),
+    'Sentado com a almofada sobre os joelhos, eleve os calcanhares o máximo e desça devagar, sem quicar.'),
+  exercise('cat-panturrilha-leg-press', 'Panturrilha no leg press', 'panturrilha', 'machine', 'máquina leg press', load(10000, 2),
+    'Pernas quase retas e só as pontas dos pés na plataforma, empurre estendendo os tornozelos e volte alongando.'),
+  exercise('cat-panturrilha-halteres', 'Panturrilha em pé com halteres', 'panturrilha', 'free_weight', 'halteres', load(2000, 2),
+    'Em pé com um halter em cada mão, suba nas pontas dos pés, segure um instante no alto e desça com calma.'),
+  exercise('cat-panturrilha-degrau', 'Panturrilha unilateral no degrau', 'panturrilha', 'bodyweight', 'degrau', reps(2),
+    'Ponta de um pé na borda do degrau, segure em algo para equilíbrio, suba na ponta e desça abaixo da linha do degrau.'),
+  exercise('cat-panturrilha-elastico', 'Flexão plantar com elástico', 'panturrilha', 'band', 'elástico', reps(2),
+    'Sentado com a perna estendida e o elástico na planta do pé, empurre a ponta do pé para frente e volte devagar.'),
+
+  // Abdômen
+  exercise('cat-abdominal-curto', 'Abdominal curto no chão', 'abdomen', 'bodyweight', 'colchonete', reps(2),
+    'Deitado com joelhos dobrados, tire os ombros do chão enrolando o tronco em direção aos joelhos e desça sem puxar o pescoço.'),
+  exercise('cat-elevacao-pernas-deitado', 'Elevação de pernas deitado', 'abdomen', 'bodyweight', 'colchonete', reps(),
+    'Deitado com as mãos sob o quadril, eleve as pernas estendidas até a vertical e desça devagar sem tirar a lombar do chão.'),
+  exercise('cat-elevacao-joelhos-barra', 'Elevação de joelhos na barra', 'abdomen', 'bodyweight', 'barra fixa', reps(),
+    'Pendurado na barra, traga os joelhos em direção ao peito sem balançar o corpo e desça com controle.'),
+  exercise('cat-abdominal-bicicleta', 'Abdominal bicicleta', 'abdomen', 'bodyweight', 'colchonete', reps(2),
+    'Deitado, alterne levando um cotovelo em direção ao joelho oposto enquanto a outra perna se estende, como quem pedala.'),
+  exercise('cat-perdigueiro', 'Perdigueiro', 'abdomen', 'bodyweight', 'colchonete', reps(),
+    'Em quatro apoios, estenda um braço à frente e a perna oposta para trás, segure um instante e troque, sem girar o quadril.'),
+  exercise('cat-inseto-morto', 'Inseto morto', 'abdomen', 'bodyweight', 'colchonete', reps(),
+    'Deitado com braços e joelhos para cima, estenda um braço e a perna oposta perto do chão mantendo a lombar apoiada; alterne.'),
+  exercise('cat-abdominal-roda', 'Abdominal com rodinha', 'abdomen', 'bodyweight', 'rodinha de abdominal', reps(4),
+    'Ajoelhado, role a rodinha para frente estendendo o corpo até onde mantiver a lombar firme e volte puxando com o abdômen.'),
+  exercise('cat-prancha-lateral', 'Prancha lateral', 'abdomen', 'bodyweight', 'colchonete', HOLD,
+    'Apoie um antebraço e a lateral do pé, quadril alto e corpo em linha; mantenha a posição e depois faça o outro lado.'),
+  exercise('cat-canoa-sustentada', 'Canoa sustentada', 'abdomen', 'bodyweight', 'colchonete', HOLD,
+    'Deitado, tire ombros e pernas do chão formando uma leve curva, com a lombar colada no chão; mantenha a posição respirando.'),
+  exercise('cat-abdominal-polia', 'Abdominal ajoelhado na polia', 'abdomen', 'cable', 'cabo (polia alta) e corda', load(2500),
+    'Ajoelhado de frente para a polia, corda junto à cabeça, enrole o tronco levando os cotovelos às coxas e volte devagar.'),
+  exercise('cat-rotacao-tronco-cabo', 'Rotação de tronco no cabo', 'abdomen', 'cable', 'cabo (polia média)', load(1250),
+    'De lado para a polia, braços estendidos à frente, gire o tronco afastando o cabo e volte devagar, com o quadril parado.'),
+  exercise('cat-abdominal-maquina', 'Abdominal na máquina', 'abdomen', 'machine', 'máquina de abdominal', load(2500),
+    'Sentado e preso pelas almofadas, flexione o tronco à frente contraindo o abdômen e volte sem deixar o peso bater.'),
+  exercise('cat-inclinacao-lateral-halter', 'Inclinação lateral com halter', 'abdomen', 'free_weight', 'halter', load(2000),
+    'Em pé com um halter numa das mãos, incline o tronco para o lado do peso e volte usando a lateral do abdômen. Troque de lado.'),
+  exercise('cat-antirrotacao-elastico', 'Antirrotação com elástico', 'abdomen', 'band', 'elástico preso de lado', reps(),
+    'De lado para o ponto onde o elástico está preso, empurre as mãos à frente do peito e segure sem deixar o tronco girar; volte.'),
+];

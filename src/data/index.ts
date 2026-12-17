@@ -62,7 +62,7 @@ export function createDataLayer(db: RotinaDB = new RotinaDB(), eventQueue: Event
     medication: new MedicationRepository(db, cipher),
     training: new TrainingRepository(db),
     backup: new BackupService(db, cipher),
-    deletion: new DeleteService(db),
+    deletion: new DeleteService(db, eventQueue),
     nutrition: new NutritionRepository(db),
     xp,
     focus: new FocusRepository(db, xp),

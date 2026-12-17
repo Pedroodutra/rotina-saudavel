@@ -22,16 +22,19 @@ import {
   type DailyEnergyEstimate,
   type EnergyProfile,
   type SetForEnergy,
+  type TrainingIntensity,
   type TrainingSessionEnergy,
   type WeightLog,
 } from '../../domain/energy';
 import { CALIBRATION_WINDOW_DAYS, calibrate, type CalibrationDay, type CalibrationResult } from '../../domain/energy-calibration';
 import { totalsByDate } from '../../domain/nutrition';
 import type { ExerciseDefinition, SetLog, TrainingPlan, WorkoutSession } from '../../domain/training/types';
-import type { MeasuresDraft } from '../../domain/setup';
+import { validateMeasuresDraft, type MeasuresDraft } from '../../domain/setup';
 import type { ConsentRepository } from './consent-repo';
 
 const PROFILE_ID: ProfileRecord['id'] = 'singleton';
+/** Intensidade do treino quando o cadastro inicial grava o perfil (a mesma padrão da tela de Balanço). */
+const DEFAULT_TRAINING_INTENSITY: TrainingIntensity = 'moderate';
 
 /** Gasto de um treino CONCLUÍDO do dia, por segmentos (D-E1). */
 export interface EnergyTraining {
@@ -134,13 +137,44 @@ export class EnergyRepository {
    * transação) e depois grava consentimento + flag + perfil + peso numa única
    * transação. Campos pulados ficam ausentes (`missing` mostra o que falta).
    */
-  async enableWithMeasures(
-    _draft: MeasuresDraft,
-    _nowUtc: IsoUtc,
-    _timeZoneId: TimeZoneId,
-  ): Promise<void> {
-    // SCAFFOLD: substituir em T-307
-    throw new Error('não implementado');
+  async enableWithMeasures(draft: MeasuresDraft, nowUtc: IsoUtc, timeZoneId: TimeZoneId): Promise<void> {
+    assertTimeZone(timeZoneId);
+    const today = utcToLocalDate(nowUtc, timeZoneId);
+    const check = validateMeasuresDraft(draft, Number(today.slice(0, 4)));
+    if (!check.ok) throw new Error(check.errors.join(' '));
+
+    const { weightGrams, ...measures } = draft;
+    const payload = toPayload({ ...measures, trainingIntensity: DEFAULT_TRAINING_INTENSITY });
+    // Tudo pulado ⇒ nenhum perfil (só a intensidade padrão não é medida da pessoa).
+    const hasProfile = Object.keys(payload).length > 1;
+
+    // WebCrypto aqui, antes da transação (aguardar a cifra dentro dela a encerraria).
+    const profileRecord: EnergyProfileRecord | undefined = hasProfile
+      ? { id: crypto.randomUUID(), effectiveFrom: today, createdAtUtc: nowUtc, payloadEnc: await sealJson(this.cipher, payload) }
+      : undefined;
+    let weightRecord: WeightLogRecord | undefined;
+    if (weightGrams !== undefined) {
+      weightRecord = {
+        id: crypto.randomUUID(),
+        recordedAtUtc: nowUtc,
+        localDate: today,
+        timeZoneId,
+        createdAtUtc: nowUtc,
+        weightGramsEnc: await sealJson(this.cipher, weightGrams),
+      };
+    }
+
+    await this.db.transaction(
+      'rw',
+      [this.db.profile, this.db.consentRecords, this.db.energyProfiles, this.db.weightLogs],
+      async () => {
+        const updated = await this.db.profile.update(PROFILE_ID, { energyEnabled: true });
+        if (updated === 0) throw new Error('Perfil inexistente: confirme a maioridade antes de ligar o Balanço.');
+        await this.consent.grant('energy', ENERGY_CONSENT_VERSION, nowUtc);
+        if (profileRecord) await this.db.energyProfiles.add(profileRecord);
+        if (weightRecord) await this.db.weightLogs.add(weightRecord);
+      },
+    );
   }
 
   /** Só esconde a área: pesos, medidas e consentimento continuam gravados. */

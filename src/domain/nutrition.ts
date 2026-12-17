@@ -167,14 +167,24 @@ export function snapshotOf(food: Food): FoodSnapshot {
 
 /** Totais do item a partir do SNAPSHOT (nunca do catálogo atual). */
 export function itemTotals(snapshot: FoodSnapshot, consumedQuantityMilli: number): Nutrients {
-  const scale = (value: number): number => scaleHalfUp(value, snapshot.baseQuantityMilliSnapshot, consumedQuantityMilli);
-  const base = snapshot.perBaseSnapshot;
-  return {
+  return scaleNutrients(snapshot.perBaseSnapshot, snapshot.baseQuantityMilliSnapshot, consumedQuantityMilli);
+}
+
+/**
+ * Escala cada nutriente pela regra half-up (`scaleHalfUp`). Fibra e sódio só
+ * entram quando existem na base: alimentos próprios do corte 2 continuam com 4 campos.
+ */
+export function scaleNutrients(base: Nutrients, baseQuantityMilli: number, consumedQuantityMilli: number): Nutrients {
+  const scale = (value: number): number => scaleHalfUp(value, baseQuantityMilli, consumedQuantityMilli);
+  const out: Nutrients = {
     energyMilliKcal: scale(base.energyMilliKcal),
     proteinMg: scale(base.proteinMg),
     carbsMg: scale(base.carbsMg),
     fatMg: scale(base.fatMg),
   };
+  if (base.fiberMg !== undefined) out.fiberMg = scale(base.fiberMg);
+  if (base.sodiumMg !== undefined) out.sodiumMg = scale(base.sodiumMg);
+  return out;
 }
 
 function addNutrients(a: Nutrients, b: Nutrients): Nutrients {

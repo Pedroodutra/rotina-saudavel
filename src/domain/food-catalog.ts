@@ -1,4 +1,4 @@
-import type { Nutrients, PortionSnapshot } from './nutrition';
+import { scaleNutrients, type Nutrients, type PortionSnapshot } from './nutrition';
 
 /**
  * Catálogo de alimentos pronto (H16): TACO 4ª ed. (NEPA/UNICAMP, 2011), valores
@@ -60,16 +60,52 @@ export type Portion =
   | { kind: 'g'; gramsMilli: number }
   | { kind: 'ml'; mlMilli: number };
 
+/** Base dos valores do catálogo: 100 g, em milésimos de grama. */
+const PER_100G_MILLI = 100_000;
+
+/** Número decimal do asset → inteiro escalado (×1000), sem erro de ponto flutuante. */
+function toMilli(value: number): number {
+  return Math.round(value * 1000);
+}
+
 /** Decodifica o asset compacto (Tr = 0 já aplicado pelo gerador; sem kcal ⇒ fora). */
-export function decodeCatalog(_asset: CatalogAsset): CatalogFood[] {
-  // SCAFFOLD: substituir em T-303
-  throw new Error('não implementado');
+export function decodeCatalog(asset: CatalogAsset): CatalogFood[] {
+  return asset.foods.map(([tacoId, name, groupIndex, kcal, proteinG, carbsG, fatG, fiberG, sodiumMg]) => {
+    const per100g: CatalogFood['per100g'] = {
+      energyMilliKcal: toMilli(kcal),
+      proteinMg: toMilli(proteinG),
+      carbsMg: toMilli(carbsG),
+      fatMg: toMilli(fatG),
+    };
+    if (fiberG !== null) per100g.fiberMg = toMilli(fiberG);
+    if (sodiumMg !== null) per100g.sodiumMg = Math.round(sodiumMg);
+    return {
+      ref: `${TACO_REF_PREFIX}${tacoId}`,
+      tacoId,
+      name,
+      group: asset.groups[groupIndex] ?? '',
+      per100g,
+      defaultKind: 'g',
+      measures: [],
+      gramsPerMl: 1,
+    };
+  });
 }
 
 /** Minúsculas, sem acento, espaços colapsados ("Feijão" → "feijao"). */
-export function normalizeForSearch(_text: string): string {
-  // SCAFFOLD: substituir em T-303
-  throw new Error('não implementado');
+export function normalizeForSearch(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Quantos termos aparecem no começo de uma palavra do nome normalizado. */
+function wordStartHits(name: string, terms: readonly string[]): number {
+  const words = name.split(/[^a-z0-9]+/).filter((w) => w.length > 0);
+  return terms.filter((term) => words.some((w) => w.startsWith(term))).length;
 }
 
 /**
@@ -78,29 +114,56 @@ export function normalizeForSearch(_text: string): string {
  * recentes primeiro (na ordem de `recentRefs`), depois começo de palavra, depois nome.
  */
 export function searchFoods(
-  _foods: readonly CatalogFood[],
-  _query: string,
-  _recentRefs: readonly string[],
-  _limit?: number,
+  foods: readonly CatalogFood[],
+  query: string,
+  recentRefs: readonly string[],
+  limit?: number,
 ): CatalogFood[] {
-  // SCAFFOLD: substituir em T-303
-  throw new Error('não implementado');
+  const terms = normalizeForSearch(query).split(' ').filter((t) => t.length > 0);
+  if (terms.length === 0) return [];
+  const recentRank = new Map(recentRefs.map((ref, i) => [ref, i]));
+  const hits = foods.flatMap((food) => {
+    const name = normalizeForSearch(food.name);
+    if (!terms.every((t) => name.includes(t))) return [];
+    return [{ food, recent: recentRank.get(food.ref) ?? Infinity, wordStart: wordStartHits(name, terms) }];
+  });
+  hits.sort(
+    (a, b) =>
+      a.recent - b.recent || b.wordStart - a.wordStart || a.food.name.localeCompare(b.food.name, 'pt-BR'),
+  );
+  const ordered = hits.map((h) => h.food);
+  return limit === undefined ? ordered : ordered.slice(0, Math.max(0, limit));
 }
 
 /** Gramas (em milésimos) da porção: 2 ovos × 60 g = 120_000. ml × densidade. */
-export function portionToGramsMilli(_food: CatalogFood, _portion: Portion): number {
-  // SCAFFOLD: substituir em T-303
-  throw new Error('não implementado');
+export function portionToGramsMilli(food: CatalogFood, portion: Portion): number {
+  switch (portion.kind) {
+    case 'measure':
+      return Math.round(portion.countMilli * portion.gramsPerMeasure);
+    case 'g':
+      return Math.round(portion.gramsMilli);
+    case 'ml':
+      return Math.round(portion.mlMilli * food.gramsPerMl);
+  }
 }
 
 /** Nutrientes da porção pela regra half-up de `scaleHalfUp`, sempre a partir de gramas. */
-export function portionNutrients(_food: CatalogFood, _portion: Portion): Nutrients {
-  // SCAFFOLD: substituir em T-303
-  throw new Error('não implementado');
+export function portionNutrients(food: CatalogFood, portion: Portion): Nutrients {
+  return scaleNutrients(food.per100g, PER_100G_MILLI, portionToGramsMilli(food, portion));
 }
 
-/** Snapshot da medida para o item (ausente quando a porção é g/ml digitados). */
-export function portionSnapshotOf(_food: CatalogFood, _portion: Portion): PortionSnapshot | undefined {
-  // SCAFFOLD: substituir em T-303
-  throw new Error('não implementado');
+/**
+ * Snapshot da medida para o item (ausente quando a porção é g/ml digitados).
+ * `approximate` = o peso usado é o médio curado; um peso ajustado pela pessoa não é.
+ */
+export function portionSnapshotOf(food: CatalogFood, portion: Portion): PortionSnapshot | undefined {
+  if (portion.kind !== 'measure') return undefined;
+  const measure = food.measures.find((m) => m.id === portion.measureId);
+  return {
+    measureId: portion.measureId,
+    measureLabel: measure?.label ?? portion.measureId,
+    countMilli: portion.countMilli,
+    gramsPerMeasure: portion.gramsPerMeasure,
+    approximate: measure !== undefined && measure.grams === portion.gramsPerMeasure,
+  };
 }

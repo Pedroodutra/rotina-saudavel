@@ -18,6 +18,7 @@ import type {
   WorkoutSession,
 } from '../../domain/training/types';
 import { INITIAL_EXERCISES } from '../seed/exercises';
+import { EXTENDED_EXERCISES } from '../seed/exercises-extended';
 import { XpRepository } from './xp-repo';
 
 export class TrainingRepository {
@@ -33,11 +34,7 @@ export class TrainingRepository {
    * continua arquivado, e exercícios próprios não são tocados.
    */
   async ensureCatalog(): Promise<void> {
-    await this.db.transaction('rw', this.db.exercises, async () => {
-      const existing = await this.db.exercises.bulkGet(INITIAL_EXERCISES.map((e) => e.id));
-      const missing = INITIAL_EXERCISES.filter((_, i) => existing[i] === undefined);
-      if (missing.length > 0) await this.db.exercises.bulkAdd(missing.map((e) => ({ ...e })));
-    });
+    await this.seedMissing(INITIAL_EXERCISES);
   }
 
   /**
@@ -46,8 +43,16 @@ export class TrainingRepository {
    * antigos fixam isso); a casca chama esta ao abrir o app.
    */
   async ensureFullCatalog(): Promise<void> {
-    // SCAFFOLD: substituir em T-309
-    throw new Error('não implementado');
+    await this.seedMissing([...INITIAL_EXERCISES, ...EXTENDED_EXERCISES]);
+  }
+
+  /** Grava só os ids que ainda não existem: nunca sobrescreve, desarquiva nem apaga. */
+  private async seedMissing(catalog: readonly ExerciseDefinition[]): Promise<void> {
+    await this.db.transaction('rw', this.db.exercises, async () => {
+      const existing = await this.db.exercises.bulkGet(catalog.map((e) => e.id));
+      const missing = catalog.filter((_, i) => existing[i] === undefined);
+      if (missing.length > 0) await this.db.exercises.bulkAdd(missing.map((e) => ({ ...e })));
+    });
   }
 
   /** Todos os exercícios (inclui arquivados; a tela decide o que mostrar), por nome. */

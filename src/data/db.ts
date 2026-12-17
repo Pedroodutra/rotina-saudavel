@@ -243,9 +243,9 @@ export class RotinaDB extends Dexie {
       .upgrade(async (tx) => {
         await backfillTrainingXp(tx.table('workoutSessions'), tx.table('xpLedger'), new Date().toISOString());
       });
-    // Corte 3: `this.version(3).stores(SCHEMA_V3)` — sem upgrade (nada a converter).
-    // SCAFFOLD: substituir em T-302. Ainda NÃO registrada: o teste antigo
-    // `xp-migration.test.ts` fixa `db.verno === 2`; ligar a v3 depende da decisão D3-1.
+    // Corte 3: só tabelas novas, sem upgrade (os campos novos das tabelas antigas
+    // são opcionais; nada a converter). Decisão D3-1.
+    this.version(3).stores(SCHEMA_V3);
   }
 }
 

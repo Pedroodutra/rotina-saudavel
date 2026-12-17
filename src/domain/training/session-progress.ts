@@ -18,24 +18,37 @@ export interface ExerciseProgress {
 }
 
 export function exerciseProgress(
-  _exercises: readonly PlanExercise[],
-  _extras: readonly TrainingCarryover[],
-  _sets: readonly SetLog[],
+  exercises: readonly PlanExercise[],
+  extras: readonly TrainingCarryover[],
+  sets: readonly SetLog[],
 ): ExerciseProgress[] {
-  // SCAFFOLD: substituir em T-312
-  throw new Error('não implementado');
+  const workSets = new Map<string, number>();
+  for (const set of sets) {
+    if (!set.isWarmup) workSets.set(set.exerciseId, (workSets.get(set.exerciseId) ?? 0) + 1);
+  }
+  const item = (exerciseId: string, plannedSets: number, extra: boolean): ExerciseProgress => {
+    const doneSets = workSets.get(exerciseId) ?? 0;
+    return { exerciseId, plannedSets, doneSets, started: doneSets > 0, extra };
+  };
+  return [
+    ...exercises.map((e) => item(e.exerciseId, e.plannedSets, false)),
+    ...extras.map((c) => item(c.exerciseId, c.planned.plannedSets, true)),
+  ];
 }
 
 /** Exercícios do treino (inclusive extras) sem nenhuma série de trabalho. */
-export function missingExercises(_progress: readonly ExerciseProgress[]): string[] {
-  // SCAFFOLD: substituir em T-312
-  throw new Error('não implementado');
+export function missingExercises(progress: readonly ExerciseProgress[]): string[] {
+  return progress.filter((p) => !p.started).map((p) => p.exerciseId);
 }
 
 /** `advanceCount` do primeiro treino do ciclo a que a ocorrência `advanceCount` pertence. */
-export function cycleStartOf(_state: TrainingQueueState, _plan: TrainingPlan, _advanceCount: number): number {
-  // SCAFFOLD: substituir em T-312
-  throw new Error('não implementado');
+export function cycleStartOf(state: TrainingQueueState, plan: TrainingPlan, advanceCount: number): number {
+  const size = plan.days.length;
+  if (size === 0) return advanceCount;
+  // A fila está no dia `nextDayIndex` no avanço `state.advanceCount`; cada avanço anda um dia.
+  const offset = (state.nextDayIndex + advanceCount - state.advanceCount) % size;
+  const dayIndex = (offset + size) % size;
+  return advanceCount - dayIndex;
 }
 
 /**
@@ -43,17 +56,18 @@ export function cycleStartOf(_state: TrainingQueueState, _plan: TrainingPlan, _a
  * depois do treino de origem. Nunca o próprio treino, nunca o próximo ciclo
  * (o último treino do ciclo não tem destino).
  */
-export function carryoverTargets(_plan: TrainingPlan, _fromDayIndex: number): TrainingDay[] {
-  // SCAFFOLD: substituir em T-312
-  throw new Error('não implementado');
+export function carryoverTargets(plan: TrainingPlan, fromDayIndex: number): TrainingDay[] {
+  if (!Number.isInteger(fromDayIndex) || fromDayIndex < 0) return [];
+  return plan.days.slice(fromDayIndex + 1);
 }
 
 /** Extras pendentes para o treino `dayId` no ciclo atual (outros ciclos somem). */
 export function extrasForDay(
-  _carryovers: readonly TrainingCarryover[],
-  _dayId: string,
-  _cycleStartAdvance: number,
+  carryovers: readonly TrainingCarryover[],
+  dayId: string,
+  cycleStartAdvance: number,
 ): TrainingCarryover[] {
-  // SCAFFOLD: substituir em T-312
-  throw new Error('não implementado');
+  return carryovers.filter(
+    (c) => c.status === 'pending' && c.toDayId === dayId && c.cycleStartAdvance === cycleStartAdvance,
+  );
 }
