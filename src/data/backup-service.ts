@@ -16,7 +16,7 @@ import { backfillTrainingXp } from './xp-backfill';
 import { toPayload as cyclePayload } from './repositories/cycle-repo';
 import { BackupError, decryptBackup, encryptBackup, type BackupPayload } from '../domain/backup';
 import { validateCycleEntry, type CycleEntry } from '../domain/cycle';
-import { validateEnergyProfile, validateWeightLog, type EnergyProfile, type WeightLog } from '../domain/energy';
+import { isIsoInstant, validateEnergyProfile, validateWeightLog, type EnergyProfile, type WeightLog } from '../domain/energy';
 import type { ValidationResult } from '../domain/types';
 
 const SCHEMA_VERSION = 1;
@@ -252,6 +252,7 @@ function checkCycleEntry(row: Row): Row {
   const entry = row as unknown as CycleEntry;
   const id = requireString(entry.id, 'cycleEntries.id');
   const createdAtUtc = requireString(entry.createdAtUtc, 'cycleEntries.createdAtUtc');
+  if (!isIsoInstant(createdAtUtc)) throw invalid('Campo cycleEntries.createdAtUtc não é um instante ISO no backup.');
   checkWith('cycleEntries', validateCycleEntry(entry));
   return { id, ...cyclePayload(entry), createdAtUtc };
 }

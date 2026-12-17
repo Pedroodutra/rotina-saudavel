@@ -1,4 +1,4 @@
-import { isLocalDate } from './time';
+import { assertTimeZone, isLocalDate } from './time';
 import type { IsoUtc, LocalDate, TimeZoneId, ValidationResult } from './types';
 
 /**
@@ -108,8 +108,20 @@ const WEIGHT_LOG_FIELDS: ReadonlySet<string> = new Set([
   'createdAtUtc',
 ]);
 
-function isIsoInstant(value: unknown): boolean {
+/** Instante ISO completo (`YYYY-MM-DDT…`) que o `Date` entende; usado também pelo backup. */
+export function isIsoInstant(value: unknown): boolean {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
+}
+
+/** Mesma regra do repositório (`assertTimeZone`): fuso IANA que o `Intl` reconhece. */
+function isTimeZone(value: string): boolean {
+  if (value === '') return false;
+  try {
+    assertTimeZone(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function unknownFields(value: object, known: ReadonlySet<string>): string[] {
@@ -169,7 +181,7 @@ export function validateWeightLog(log: WeightLog): ValidationResult {
   }
   if (!isIsoInstant(w.recordedAtUtc)) errors.push('Instante da pesagem inválido.');
   if (typeof w.localDate !== 'string' || !isLocalDate(w.localDate)) errors.push('Data local do peso inválida.');
-  if (typeof w.timeZoneId !== 'string' || w.timeZoneId === '') errors.push('Fuso do peso inválido.');
+  if (typeof w.timeZoneId !== 'string' || !isTimeZone(w.timeZoneId)) errors.push('Fuso do peso inválido.');
   if (!isIsoInstant(w.createdAtUtc)) errors.push('Data de criação do peso inválida.');
   return errors.length === 0 ? { ok: true } : { ok: false, errors };
 }

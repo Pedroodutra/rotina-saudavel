@@ -16,6 +16,7 @@ import {
   estimateDay,
   profileAt,
   trainingSessionEnergy,
+  validateEnergyProfile,
   weightAt,
   type DailyBalance,
   type DailyEnergyEstimate,
@@ -140,7 +141,9 @@ export class EnergyRepository {
   }
 
   async addWeight(weightGrams: number, recordedAtUtc: IsoUtc, timeZoneId: TimeZoneId): Promise<WeightLog> {
-    if (!Number.isFinite(weightGrams) || weightGrams <= 0) throw new Error('Peso inválido: informe um valor maior que zero.');
+    if (!Number.isInteger(weightGrams) || weightGrams <= 0) {
+      throw new Error('Peso inválido: informe um número inteiro de gramas maior que zero.');
+    }
     assertTimeZone(timeZoneId);
     await this.assertEnabled();
 
@@ -171,11 +174,15 @@ export class EnergyRepository {
   /** Grava uma nova linha do histórico de perfil valendo a partir de `effectiveFrom`. */
   async saveProfile(profile: Omit<EnergyProfile, 'id' | 'createdAtUtc'>, nowUtc: IsoUtc): Promise<EnergyProfile> {
     if (!isLocalDate(profile.effectiveFrom)) throw new Error('Data de início do perfil inválida.');
+    const id = crypto.randomUUID();
+    const payload = toPayload(profile);
+    // Mesma regra da importação de backup; campos opcionais ausentes são aceitos.
+    const check = validateEnergyProfile({ id, effectiveFrom: profile.effectiveFrom, ...payload, createdAtUtc: nowUtc });
+    if (!check.ok) throw new Error(check.errors.join(' '));
     await this.assertEnabled();
 
-    const payload = toPayload(profile);
     const record: EnergyProfileRecord = {
-      id: crypto.randomUUID(),
+      id,
       effectiveFrom: profile.effectiveFrom,
       createdAtUtc: nowUtc,
       payloadEnc: await sealJson(this.cipher, payload),

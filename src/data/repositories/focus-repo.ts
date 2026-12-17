@@ -246,7 +246,7 @@ export class FocusRepository {
       amount = due;
     }
     if (amount <= 0) return;
-    await this.xp.award(
+    const recalc = await this.xp.award(
       {
         rewardKey: focusRecalcKey(deletedId),
         module: 'focus',
@@ -258,6 +258,8 @@ export class FocusRepository {
       },
       nowUtc,
     );
+    // Sem o award o líquido ficaria errado: lança para a transação desfazer tudo.
+    if (!recalc) throw new Error(`XP do Foco não lançado: chave ${focusRecalcKey(deletedId)} já usada.`);
   }
 
   /**
@@ -270,7 +272,7 @@ export class FocusRepository {
     const net = await this.xp.netFor('focus', session.planId, session.localDate);
     const delta = Math.max(0, due - net);
     if (delta === 0) return;
-    await this.xp.award(
+    const award = await this.xp.award(
       {
         rewardKey: focusRewardKey(session.id),
         module: 'focus',
@@ -282,5 +284,7 @@ export class FocusRepository {
       },
       nowUtc,
     );
+    // Sem o award o líquido ficaria errado: lança para a transação desfazer tudo.
+    if (!award) throw new Error(`XP do Foco não lançado: chave ${focusRewardKey(session.id)} já usada.`);
   }
 }
