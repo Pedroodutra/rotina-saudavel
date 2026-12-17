@@ -31,3 +31,6 @@
 .consent-dialog { width: min(100%, 32rem); max-height: calc(100vh - 32px); overflow-y: auto; display: grid; gap: 12px; padding: 18px 20px; border-radius: var(--raio); border: 1px solid var(--cor-borda); background: var(--cor-fundo); color: var(--cor-texto); }
 .consent-dialog__title { font-size: 1.125rem; margin: 0; }
 .consent-dialog__version { font-size: 0.875rem; }
+/* Corte 3 (T-328): pesagem no fim do treino. */
+.settings__fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 4px; }
+.settings__fieldset legend { font-weight: 600; padding: 0; margin-bottom: 4px; }

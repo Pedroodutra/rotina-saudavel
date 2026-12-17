@@ -104,3 +104,13 @@ fieldset.card { margin: 0; }
 .post-workout__custom { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
 .post-workout__conditions { display: flex; flex-wrap: wrap; gap: 4px 0; }
 .post-workout__condition { min-height: 48px; font-weight: 400; }
+
+/* Refeições do horário durante o treino (H23). */
+.meal-adjust { display: grid; gap: 8px; margin: 12px 0; }
+.meal-adjust .btn { min-height: 48px; }
+.meal-adjust__region { display: grid; gap: 12px; }
+.meal-adjust__title { margin: 0; }
+.meal-adjust__meal { display: grid; gap: 4px; }
+.meal-adjust__name { margin: 0; }
+.meal-adjust__meal .card__actions { margin-top: 4px; }
+.meal-adjust__status { margin: 0; }

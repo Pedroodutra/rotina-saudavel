@@ -26,6 +26,7 @@ import type {
 } from '../../domain/training/types';
 import type { LocalDate } from '../../domain/types';
 import { CarryoverPanel } from '../components/carryover-panel';
+import { MealAdjust } from '../components/meal-adjust';
 import { PlanBuilder } from '../components/plan-builder';
 import { PostWorkout } from '../components/post-workout';
 import { RestTimer, type RestTimerControls } from '../components/rest-timer';
@@ -534,6 +535,8 @@ export function TrainingScreen({ data, postWorkout = false }: TrainingScreenProp
           ) : (
             timer && <RestTimer clock={clockOfTimer(timer)} />
           )}
+          {/* Só aparece com refeição do horário (H23); sem horários, a sessão fica como antes. */}
+          <MealAdjust key={session.id} data={data} sessionId={session.id} />
           {sessionItems.map(({ planExercise, progress: p }, i) => {
             const exercise = byId.get(planExercise.exerciseId);
             if (!exercise) return null;

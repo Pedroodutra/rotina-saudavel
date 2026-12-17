@@ -46,6 +46,17 @@ const MODULES: Record<DataModule, ModulePlan> = {
 };
 
 /**
+ * "Apagar tudo" apagou o banco principal, mas a fila de eventos do SW não foi
+ * esvaziada. A tela oferece "tentar de novo" com `DeleteService.clearEventQueue`.
+ */
+export class EventQueueClearError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('Os dados foram excluídos, mas a fila de eventos do service worker não foi limpa.', options);
+    this.name = 'EventQueueClearError';
+  }
+}
+
+/**
  * Exclusão de dados (H9/D11). Cada operação roda numa única transação do banco
  * principal. A fila de eventos do service worker (D3-12) é outro IndexedDB:
  * "apagar tudo" a esvazia logo depois da transação principal.
@@ -82,13 +93,23 @@ export class DeleteService {
   /**
    * Apaga todas as tabelas de dados, a chave local e a fila de eventos do SW;
    * o app volta ao onboarding. A fila é limpa depois: se a transação principal
-   * falhar, nenhum evento pendente se perde.
+   * falhar, nenhum evento pendente se perde. Se só a fila falhar, lança
+   * `EventQueueClearError` (o banco principal já foi apagado).
    */
   async deleteEverything(): Promise<void> {
     const tables = [...ALL_DATA_TABLES.map((t) => this.db.table(t)), this.db.keys];
     await this.db.transaction('rw', tables, async () => {
       for (const t of tables) await t.clear();
     });
-    await this.eventQueue?.events.clear();
+    await this.clearEventQueue();
+  }
+
+  /** Esvazia a fila de eventos do SW. Falha ⇒ `EventQueueClearError`. */
+  async clearEventQueue(): Promise<void> {
+    try {
+      await this.eventQueue?.events.clear();
+    } catch (cause) {
+      throw new EventQueueClearError({ cause });
+    }
   }
 }
