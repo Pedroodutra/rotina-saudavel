@@ -7,9 +7,17 @@ Princípio do Pedro: **o app já traz as peças, a pessoa só monta.** Nada de d
 - O app vem com os **597 alimentos da TACO** (4ª ed., NEPA/UNICAMP, 2011), todos por 100 g (ou 100 ml), com kcal, proteína, carboidrato, gordura, fibra e sódio. A fonte aparece na tela: "Fonte: TACO/NEPA-UNICAMP". A licença permite reprodução com citação da fonte.
 - Ao registrar uma refeição, a pessoa **busca** ("arroz") e escolhe, por exemplo, "Arroz, tipo 1, cozido". Depois digita a quantidade em gramas e vê na hora kcal e macros daquela porção.
 - A busca ignora acento e maiúscula e acha por pedaço de palavra ("feij" acha "Feijão, carioca, cozido"). Os alimentos usados recentemente aparecem primeiro.
+- **Unidade de medida coerente**: cada alimento vem com a unidade que faz sentido, e a pessoa sempre pode trocar.
+  - Ovo, pão francês, banana, maçã e outros alimentos contados aparecem em **unidade** (ex.: 1 ovo ≈ 50 g).
+  - Arroz, feijão e carnes aparecem em **gramas**, com medidas caseiras opcionais (colher de sopa, concha, escumadeira, fatia, xícara).
+  - Leite e sucos aparecem em **ml**, com copo e xícara.
+  - Cada medida mostra quanto pesa ("1 unidade ≈ 50 g"). A pessoa pode ajustar esse peso para o que costuma comer (ex.: o ovo dela tem 60 g), e o ajuste fica salvo para aquele alimento.
+  - Os pesos das medidas são médias aproximadas, escritas para este app e marcadas como "aproximado". O cálculo usa sempre gramas: 2 ovos × 60 g = 120 g → nutrientes da TACO para 120 g.
 - Valores "Tr" (traço) contam como 0. Alimento sem kcal na TACO não entra na lista.
 - Cadastrar alimento próprio continua possível, mas como opção secundária ("Não achei o alimento").
 - Os dados vão dentro do app (funciona offline), carregados só quando a tela de Alimentação abre, para não pesar na abertura.
+
+Aceite: Dado "Ovo, de galinha, inteiro, cozido", quando registro 2 unidades com a unidade ajustada para 60 g, então a refeição grava 120 g e os nutrientes de 120 g.
 
 Aceite: Dado o app recém-instalado e offline, quando busco "arroz" e escolho "Arroz, tipo 1, cozido" com 100 g, então vejo 128 kcal, 2,5 g de proteína, 28,1 g de carboidrato e 0,2 g de gordura, e a refeição é gravada com esses valores.
 
