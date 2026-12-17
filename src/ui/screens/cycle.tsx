@@ -37,9 +37,6 @@ const TYPE_PHRASES: Record<CycleEntryType, string> = {
   daily_log: 'registro do dia',
 };
 
-/** Por quanto tempo o botão "Desfazer" fica na tela depois de remover. */
-const UNDO_MS = 10_000;
-
 /** Para onde levar o foco depois da próxima renderização sem ação em andamento. */
 type FocusTarget = { kind: 'form' } | { kind: 'list' } | { kind: 'entry'; id: string };
 
@@ -116,18 +113,6 @@ function entryDescriptions(entries: CycleEntry[]): Map<string, string> {
   return out;
 }
 
-function payloadOf(entry: CycleEntry): Omit<CycleEntry, 'id' | 'createdAtUtc'> & { id: string } {
-  const payload: Omit<CycleEntry, 'id' | 'createdAtUtc'> & { id: string } = {
-    id: entry.id,
-    entryType: entry.entryType,
-    occurredOn: entry.occurredOn,
-    symptoms: [...entry.symptoms],
-  };
-  if (entry.energyLevel !== undefined) payload.energyLevel = entry.energyLevel;
-  if (entry.notes !== undefined) payload.notes = entry.notes;
-  return payload;
-}
-
 /** Ciclo (H12): registro descritivo cifrado; nada de previsão nem recomendação. */
 export function CycleScreen({ data }: ScreenProps) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
@@ -143,20 +128,6 @@ export function CycleScreen({ data }: ScreenProps) {
   const formTitleRef = useRef<HTMLHeadingElement>(null);
   const listTitleRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearUndo = useCallback(() => {
-    if (undoTimer.current !== null) clearTimeout(undoTimer.current);
-    undoTimer.current = null;
-    setRemoved(null);
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (undoTimer.current !== null) clearTimeout(undoTimer.current);
-    },
-    [],
-  );
 
   // Move o foco só depois de renderizar e com os botões já habilitados.
   useEffect(() => {
@@ -265,6 +236,8 @@ export function CycleScreen({ data }: ScreenProps) {
 
     setBusy(true);
     setActionError(null);
+    // Salvar é a próxima ação: o "Desfazer remoção" deixa de valer.
+    setRemoved(null);
     const editedId = form.id;
     let saved: CycleEntry;
     try {
@@ -313,13 +286,9 @@ export function CycleScreen({ data }: ScreenProps) {
       return;
     }
     if (form.id === entry.id) resetForm();
-    setStatus('Registro removido.');
-    if (undoTimer.current !== null) clearTimeout(undoTimer.current);
+    setStatus('Registro removido. Desfazer disponível acima.');
+    // Sem prazo (WCAG 2.2.1): o botão fica até a próxima ação ou até sair da tela.
     setRemoved(entry);
-    undoTimer.current = setTimeout(() => {
-      undoTimer.current = null;
-      setRemoved(null);
-    }, UNDO_MS);
     setFocusTarget(neighbor ? { kind: 'entry', id: neighbor.id } : { kind: 'list' });
     try {
       await reload();
@@ -330,28 +299,14 @@ export function CycleScreen({ data }: ScreenProps) {
     }
   }
 
-  /**
-   * Regrava o registro removido com a mesma data de criação (o repositório usa `nowUtc`
-   * como createdAtUtc de registro novo) e, se o repositório aceitar, com o mesmo id.
-   * Hoje `save` com id recusa registro inexistente; nesse caso regrava com id novo.
-   */
-  async function restoreEntry(entry: CycleEntry): Promise<void> {
-    try {
-      await data.cycle.save(payloadOf(entry), entry.createdAtUtc);
-    } catch (err) {
-      if (!(err instanceof Error && /inexistente/i.test(err.message))) throw err;
-      const { id: _id, ...withoutId } = payloadOf(entry);
-      await data.cycle.save(withoutId, entry.createdAtUtc);
-    }
-  }
-
   async function undoRemove(): Promise<void> {
     if (busy || !removed) return;
     const entry = removed;
     setBusy(true);
     setActionError(null);
     try {
-      await restoreEntry(entry);
+      // Mantém o id e a data de criação originais.
+      await data.cycle.restore(entry, new Date().toISOString());
     } catch (err) {
       setActionError(
         err instanceof Error && err.message ? err.message : 'Não foi possível desfazer a remoção. Tente de novo.',
@@ -359,7 +314,7 @@ export function CycleScreen({ data }: ScreenProps) {
       setBusy(false);
       return;
     }
-    clearUndo();
+    setRemoved(null);
     setStatus('Registro restaurado.');
     setFocusTarget({ kind: 'entry', id: entry.id });
     try {
@@ -372,6 +327,7 @@ export function CycleScreen({ data }: ScreenProps) {
   }
 
   function startEdit(entry: CycleEntry): void {
+    setRemoved(null);
     setForm(formFromEntry(entry));
     setErrors({});
     setStatus('Registro carregado para edição.');
@@ -396,7 +352,7 @@ export function CycleScreen({ data }: ScreenProps) {
       {removed && (
         <div class="form__actions">
           <button type="button" class="btn" disabled={busy} onClick={undoRemove}>
-            Desfazer
+            Desfazer remoção
           </button>
         </div>
       )}

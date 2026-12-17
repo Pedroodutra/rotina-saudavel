@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDataLayer, type DataLayer } from '../../data';
 import { RotinaDB } from '../../data/db';
@@ -111,7 +111,7 @@ describe('CycleScreen — gerência de foco e anúncios (revisão T-112)', () =>
 
     const proximo = await screen.findByRole('button', { name: /^editar registro do dia de 14\/12\/2026$/i });
     await waitFor(() => expect(document.activeElement).toBe(proximo));
-    expect(screen.getByRole('status').textContent).toBe('Registro removido.');
+    expect(screen.getByRole('status').textContent).toBe('Registro removido. Desfazer disponível acima.');
   });
 
   it('removendo o último item, o foco vai para o título "Registros"', async () => {
@@ -179,7 +179,7 @@ describe('CycleScreen — rótulos únicos dos botões (revisão T-112)', () => 
 });
 
 describe('CycleScreen — remover com "Desfazer" (revisão T-112)', () => {
-  it('"Desfazer" regrava o registro com o mesmo conteúdo e a mesma data de criação, tentando o mesmo id', async () => {
+  it('"Desfazer remoção" restaura o registro com o mesmo id, conteúdo e data de criação', async () => {
     const original = await gravar({
       entryType: 'bleeding_start',
       occurredOn: HOJE,
@@ -193,42 +193,71 @@ describe('CycleScreen — remover com "Desfazer" (revisão T-112)', () => {
 
     // A remoção continua imediata, sem confirmação.
     await waitFor(async () => expect(await data.cycle.list()).toHaveLength(0));
-    const desfazer = (await screen.findByRole('button', { name: /^desfazer$/i })) as HTMLButtonElement;
+    const desfazer = (await screen.findByRole('button', { name: /^desfazer remoção$/i })) as HTMLButtonElement;
     await waitFor(() => expect(desfazer.disabled).toBe(false));
 
     // Mais tarde: a data de criação não pode virar "agora".
     vi.setSystemTime(new Date('2026-12-16T18:00:00.000Z'));
+    const restaurar = vi.spyOn(data.cycle, 'restore');
     const salvar = vi.spyOn(data.cycle, 'save');
     fireEvent.click(desfazer);
 
     await waitFor(async () => {
       const todos = await data.cycle.list();
       expect(todos).toHaveLength(1);
-      const { id: _id, ...semId } = original;
-      expect(todos[0]).toMatchObject(semId);
+      expect(todos[0]).toEqual(original);
     });
-    // Primeiro tenta com o mesmo id e a data de criação original.
-    expect(salvar.mock.calls[0]?.[0]).toMatchObject({ id: original.id });
-    expect(salvar.mock.calls[0]?.[1]).toBe(original.createdAtUtc);
+    expect(restaurar).toHaveBeenCalledTimes(1);
+    expect(restaurar.mock.calls[0]?.[0]).toMatchObject({ id: original.id, createdAtUtc: original.createdAtUtc });
+    expect(salvar).not.toHaveBeenCalled();
+    const gravado = await db.cycleEntries.get(original.id);
+    expect(gravado?.id).toBe(original.id);
+    expect(gravado?.createdAtUtc).toBe(original.createdAtUtc);
     expect(within(await registros()).getByText('volta')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole('button', { name: /^desfazer$/i })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^desfazer remoção$/i })).toBeNull());
   });
 
-  it('o botão "Desfazer" some depois de cerca de 10 s', async () => {
-    const agendar = vi.spyOn(globalThis, 'setTimeout');
-    await gravar({ entryType: 'daily_log', occurredOn: HOJE, symptoms: [] });
+  it('depois de restaurar, o foco vai para o "Editar" do item restaurado e "Registro restaurado." é anunciado', async () => {
+    await gravar({ entryType: 'daily_log', occurredOn: '2026-12-14', symptoms: [] });
+    await gravar({ entryType: 'daily_log', occurredOn: HOJE, symptoms: [], notes: 'volta' });
     render(<CycleScreen data={data} />);
-    const item = await within(await registros()).findByRole('listitem');
-    fireEvent.click(within(item).getByRole('button', { name: /^remover/i }));
-    await screen.findByRole('button', { name: /^desfazer$/i });
+    const lista = await registros();
+    await waitFor(() => expect(within(lista).getAllByRole('listitem')).toHaveLength(2));
 
-    const chamada = agendar.mock.calls.find(([, ms]) => typeof ms === 'number' && ms >= 8000 && ms <= 15000);
-    expect(chamada).toBeTruthy();
-    const [callback] = chamada as unknown as [() => void, number];
-    act(() => callback());
+    fireEvent.click(screen.getByRole('button', { name: /^remover registro do dia de 16\/12\/2026$/i }));
+    const desfazer = (await screen.findByRole('button', { name: /^desfazer remoção$/i })) as HTMLButtonElement;
+    await waitFor(() => expect(desfazer.disabled).toBe(false));
+    fireEvent.click(desfazer);
 
-    await waitFor(() => expect(screen.queryByRole('button', { name: /^desfazer$/i })).toBeNull());
-    expect(await data.cycle.list()).toHaveLength(0);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Registro restaurado.'));
+    const restaurado = await screen.findByRole('button', { name: /^editar registro do dia de 16\/12\/2026$/i });
+    await waitFor(() => expect(document.activeElement).toBe(restaurado));
+  });
+
+  it('o botão "Desfazer remoção" continua disponível depois de 15 s e some na próxima ação', async () => {
+    await gravar({ entryType: 'daily_log', occurredOn: '2026-12-14', symptoms: [] });
+    await gravar({ entryType: 'daily_log', occurredOn: HOJE, symptoms: [] });
+    const agendar = vi.spyOn(globalThis, 'setTimeout');
+    render(<CycleScreen data={data} />);
+    const lista = await registros();
+    await waitFor(() => expect(within(lista).getAllByRole('listitem')).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: /^remover registro do dia de 16\/12\/2026$/i }));
+    await screen.findByRole('button', { name: /^desfazer remoção$/i });
+
+    // Nenhum prazo agendado para esconder o botão (WCAG 2.2.1); 1 s é o limite do próprio waitFor.
+    expect(agendar.mock.calls.some(([, ms]) => typeof ms === 'number' && ms > 1000)).toBe(false);
+    vi.setSystemTime(new Date(new Date(AGORA).getTime() + 15_000));
+    await esperarUmPouco();
+    expect(screen.getByRole('button', { name: /^desfazer remoção$/i })).toBeTruthy();
+
+    // Próxima ação (editar outro registro): o botão some e nada é restaurado.
+    const editar = (await screen.findByRole('button', {
+      name: /^editar registro do dia de 14\/12\/2026$/i,
+    })) as HTMLButtonElement;
+    await waitFor(() => expect(editar.disabled).toBe(false));
+    fireEvent.click(editar);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^desfazer remoção$/i })).toBeNull());
+    expect(await data.cycle.list()).toHaveLength(1);
   });
 });
 
