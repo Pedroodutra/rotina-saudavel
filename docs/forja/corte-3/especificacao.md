@@ -68,6 +68,19 @@ Aceite: Dado o descanso padrão de 1:30, quando toco "+30 s", então o cronômet
 - Busca e filtro por grupo e equipamento. Criar exercício próprio continua possível como opção secundária.
 - Os exercícios novos entram para quem já tem o app sem duplicar (ids estáveis, mesmo mecanismo do `ensureCatalog`).
 
+## H21. Água pela barra de notificações (Android)
+
+- Em Água → "Mostrar na barra de notificações", o app pede a permissão de notificação e mostra uma notificação fixa no topo com o total do dia: "Água hoje: 1.250 de 2.000 ml".
+- A notificação tem **dois botões de quantidade**, que a pessoa escolhe em Água (padrão: "+250 ml" e "+500 ml"). Tocar num botão **registra a água sem abrir o app**, e a notificação se atualiza com o novo total. Tocar no texto abre o app em Água.
+- Funciona offline: é uma notificação local do próprio app, sem servidor.
+- Limitações da plataforma (o app é uma PWA):
+  - O Android permite no máximo **2 botões** e não aceita digitar um valor dentro da notificação. Para outra quantidade, toca-se na notificação e o app abre em Água.
+  - A pessoa consegue dispensar a notificação arrastando-a. Ela volta na próxima vez que o app for aberto, ou ao tocar em "Mostrar na barra" de novo.
+  - Na virada do dia, o total só é atualizado no próximo toque ou na próxima abertura. O primeiro toque do dia já conta no dia novo.
+  - No iPhone, notificações de PWA não têm botões, então essa parte vale só para o Android. No iPhone fica o atalho na tela de início.
+
+Aceite: Dado a notificação ligada com total de 1.250 ml, quando toco "+250 ml" sem abrir o app, então a água do dia passa a 1.500 ml no app e a notificação mostra 1.500.
+
 ## Fora deste corte
 
 - Fotos ou vídeos dos exercícios.
